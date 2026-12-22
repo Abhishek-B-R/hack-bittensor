@@ -159,11 +159,19 @@ def display_network(network: str) -> str:
     """
     if "://" not in network:
         return network
-    parts = urlsplit(network)
-    host = parts.hostname or ""
-    if parts.port is not None:
-        host = f"{host}:{parts.port}"
-    return urlunsplit((parts.scheme, host, parts.path, "", ""))
+    try:
+        parts = urlsplit(network)
+        host = parts.hostname or ""
+        port = parts.port
+    except ValueError:  # e.g. a port out of range: show nothing that could leak
+        return "<invalid network URL>"
+    if ":" in host:  # IPv6 literal
+        host = f"[{host}]"
+    if port is not None:
+        host = f"{host}:{port}"
+    # The path is hidden as well: some providers put the API key there.
+    path = "/..." if parts.path.strip("/") else ""
+    return urlunsplit((parts.scheme, host, path, "", ""))
 
 
 def fetch_summaries(
