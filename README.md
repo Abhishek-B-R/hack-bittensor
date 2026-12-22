@@ -70,16 +70,20 @@ Other commands:
 
 What the sample run found (one vantage point, 2026-12-22):
 
-* SN19's nearest gateway answered in a median 51 ms against 133 to 135 ms
-  for the three Opentensor nodes, a paired difference of about 83 ms (95% CI
-  82 to 85 ms) over 96 paired calls. Its EU gateway was not separable from
-  the Opentensor nodes.
+* SN19's nearest gateway answered in a median 75 ms against 134 ms for
+  the three Opentensor nodes, a paired difference of about 61 ms (95% CI
+  51 to 67 ms) over 96 paired calls. SN19's EU gateway was about 18 ms
+  slower than the Opentensor nodes from the same machine, and its US East
+  gateway was not separable from them.
 * SN19's keyless tier only serves the last 10,000 blocks, so it failed the
   block 5,000,000 task every time (quality 0.875 against 1.000). The
   harness reports that as "available but wrong", not as downtime.
 * No full ranking was printed for any metric: some pairs were statistically
-  tied, and several differences were real but below the 10 ms smallest
-  effect of interest.
+  tied, and one difference was real but below the 10 ms smallest effect of
+  interest.
+* Numbers move between runs: an earlier run the same hour put SN19's
+  nearest gateway at 51 ms. That is why the report gives intervals and why
+  conclusions should rest on repeated runs.
 * 24 models are listed by two or more inference subnets, with published
   prices side by side.
 * Incentive is highly concentrated on most of these subnets: SN23 pays one
