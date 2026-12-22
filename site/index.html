@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="subnetbench benchmarks Bittensor subnet services with paired statistics and refuses to print a ranking the data does not support.">
+<link rel="icon" href="data:,">
+<title>subnetbench</title>
+<style>
+:root{color-scheme:light dark;--fg:#14181f;--muted:#5a6573;--line:#e1e5ea;--bg:#f6f7f9;--card:#fff;--accent:#2a5bd7;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+@media (prefers-color-scheme:dark){:root{--fg:#e8ebef;--muted:#97a3b1;--line:#262d36;--bg:#0c0f13;--card:#12171d;--accent:#7aa2ff}}
+*{box-sizing:border-box}
+body{font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--fg);background:var(--bg);margin:0}
+main{max-width:760px;margin:0 auto;padding:40px 16px 56px}
+.brand{font:700 14px var(--mono)}
+h1{font-size:clamp(28px,6vw,44px);line-height:1.1;letter-spacing:-.02em;margin:10px 0 12px}
+p{max-width:62ch}.muted{color:var(--muted)}
+a{color:var(--accent)}
+.links{display:grid;gap:12px;margin:28px 0}
+.links a{display:block;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;text-decoration:none;color:var(--fg)}
+.links a:hover,.links a:focus-visible{border-color:var(--accent)}
+.links b{display:block}.links span{color:var(--muted);font-size:14px}
+code{font:13px var(--mono);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:2px 6px}
+</style>
+</head>
+<body>
+<main>
+<div class="brand">subnetbench</div>
+<h1>Benchmark Bittensor subnets. Refuse rankings the data does not support.</h1>
+<p>The same task set goes to several subnet services. The report gives availability, latency, cost and quality with confidence intervals and paired tests, and prints a ranking only when every pair is separated by a margin that matters. No TAO, wallet or key is needed for the default run.</p>
+<div class="links">
+<a href="sample/report.html"><b>Sample report, cloud machine</b><span>SN19 RPC gateways against the public Opentensor nodes, six open subnet endpoints, seven metagraphs. Real run, 2026-12-22.</span></a>
+<a href="sample-india/report.html"><b>Same run from a laptop in India</b><span>Same code and config, different vantage point: different latencies, different supported statements, still no ranking.</span></a>
+<a href="https://github.com/Abhishek-B-R/hack-bittensor"><b>Source and README</b><span>Python 3.11, MIT. Hackathon entry, Developer Tools and Infrastructure track.</span></a>
+</div>
+<p class="muted">Run it yourself: <code>pip install -e .</code> then <code>subnetbench run</code>. The raw data for each report is next to it as <code>report.json</code>.</p>
+</main>
+</body>
+</html>
