@@ -1,0 +1,45 @@
+# Default run: everything here works without TAO, keys or accounts.
+#   subnetbench run
+output_dir = "../reports/latest"
+
+[run]
+repeats = 8              # rounds over each task set
+warmup = 1               # unrecorded request per target first (TLS, DNS)
+timeout_s = 20
+seed = 7
+alpha = 0.05
+confidence = 0.95
+min_pairs = 10
+bootstrap_resamples = 2000
+host_min_interval_s = 1.0   # public Opentensor nodes allow about 1 request/s per IP
+
+[[suite]]
+name = "bittensor-rpc"
+tasks = "../tasks/bittensor_rpc.toml"
+targets = [
+  { adapter = "sn19_blockmachine", options = { region = "dynamic" } },
+  { adapter = "sn19_blockmachine", options = { region = "eu" } },
+  { adapter = "sn19_blockmachine", options = { region = "us-east" } },
+  { adapter = "opentensor_public", options = { node = "entrypoint" } },
+  { adapter = "opentensor_public", options = { node = "lite" } },
+  { adapter = "opentensor_public", options = { node = "archive" } },
+]
+
+[[suite]]
+name = "service-catalog"
+tasks = "../tasks/service_catalog.toml"
+repeats = 12
+targets = [
+  { adapter = "sn64_chutes" },
+  { adapter = "sn23_trishool" },
+  { adapter = "sn28_saygm" },
+  { adapter = "sn53_engy" },
+  { adapter = "sn91_ephemeris" },
+  { adapter = "sn22_desearch" },
+]
+
+[metagraph]
+enabled = true
+network = "finney"
+netuids = []
+include_benchmarked = true

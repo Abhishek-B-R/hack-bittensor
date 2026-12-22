@@ -1,0 +1,56 @@
+name = "bittensor-rpc"
+kind = "jsonrpc"
+description = """
+Read-only Subtensor JSON-RPC calls with known answers. Fixed ground truth was
+checked on 2026-12-22 against the three Opentensor public nodes (entrypoint,
+lite and archive), which all agreed. The runtime spec version changes with
+upgrades, so it is scored by majority consensus across targets instead.
+"""
+
+[[task]]
+id = "chain-name"
+description = "system_chain names the network."
+request = { method = "system_chain", params = [] }
+expect = { kind = "equals", value = "Bittensor" }
+
+[[task]]
+id = "genesis-hash"
+description = "Hash of block 0 identifies Finney mainnet."
+request = { method = "chain_getBlockHash", params = [0] }
+expect = { kind = "equals", value = "0x2f0555cc76fc2840a25a6ea3b9637146806f1f44b090c175ffde2a7e5ab36c03" }
+
+[[task]]
+id = "historical-block-hash"
+description = "Hash of block 5,000,000; needs archive depth."
+request = { method = "chain_getBlockHash", params = [5000000] }
+expect = { kind = "equals", value = "0x9a1ebce52a78c26f561c486c5491a5538093e2d538ad1071288a63181b4cf3f9" }
+
+[[task]]
+id = "token-symbol"
+description = "system_properties reports the TAO token."
+request = { method = "system_properties", params = [] }
+expect = { kind = "equals", field = "tokenSymbol", value = "TAO" }
+
+[[task]]
+id = "evm-chain-id"
+description = "The EVM layer reports chain id 964 (0x3c4)."
+request = { method = "eth_chainId", params = [] }
+expect = { kind = "equals", value = "0x3c4" }
+
+[[task]]
+id = "runtime-spec-name"
+description = "Runtime identifies as node-subtensor."
+request = { method = "state_getRuntimeVersion", params = [] }
+expect = { kind = "equals", field = "specName", value = "node-subtensor" }
+
+[[task]]
+id = "runtime-spec-version"
+description = "Runtime spec version agrees with the majority of targets."
+request = { method = "state_getRuntimeVersion", params = [] }
+expect = { kind = "consensus", field = "specVersion" }
+
+[[task]]
+id = "finalized-head"
+description = "chain_getFinalizedHead returns a 32-byte hash."
+request = { method = "chain_getFinalizedHead", params = [] }
+expect = { kind = "matches", value = "^0x[0-9a-f]{64}$" }
