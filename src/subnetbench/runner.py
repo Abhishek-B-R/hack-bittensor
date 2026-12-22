@@ -218,31 +218,46 @@ async def run_suite(
 
     adapters: list[Adapter] = []
     infos: dict[str, TargetInfo] = {}
-    for adapter in _build_targets(suite, taskset, http):
+    broken: dict[str, str] = {}
+    not_recorded: set[str] = set()
+    attempted: set[str] = set()
+
+    def unrecorded(adapter: Adapter, exc: ReplayMismatch, first: bool) -> bool:
+        """A first-request miss with nothing left for its URL means the target
+        was never recorded (skipped or dropped then); anything else means the
+        recording and this run have diverged."""
+        replayer = http.replayer
+        if first and replayer is not None and not replayer.has_unused(exc.url):
+            return True
+        raise _replay_error(suite.name, adapter.target_id, exc) from exc
+
+    async def prepare(adapter: Adapter) -> None:
         try:
             await adapter.prepare(taskset.kind)
         except SkipTarget as exc:
             reason = str(exc)
         except AdapterError as exc:
             reason = f"preparation failed: {exc.message}"
-        except ReplayMismatch:
+        except ReplayMismatch as exc:
+            unrecorded(adapter, exc, first=True)
             reason = _NOT_RECORDED
         except ConfigError:
             raise
+        except asyncio.CancelledError:
+            current = asyncio.current_task()
+            if current is not None and current.cancelling():
+                raise  # Ctrl-C
+            reason = "preparation failed: adapter raised CancelledError"
         except Exception as exc:  # client-side failure, e.g. a wallet that will not load
             log.warning("preparing %s failed", adapter.target_id, exc_info=True)
             reason = f"preparation failed: {type(exc).__name__}: {exc}"[:300]
         else:
             adapters.append(adapter)
             infos[adapter.target_id] = _target_info(adapter, "ran")
-            continue
+            return
         reason = http.scrub(reason)
         infos[adapter.target_id] = _target_info(adapter, "skipped", reason)
         say(f"  skip {adapter.target_id}: {reason}")
-
-    broken: dict[str, str] = {}
-    not_recorded: set[str] = set()
-    attempted: set[str] = set()
 
     async def attempt(adapter: Adapter, task: Task, repeat: int) -> Observation | None:
         first = adapter.target_id not in attempted
@@ -256,10 +271,7 @@ async def run_suite(
             say(f"  drop {adapter.target_id}: client-side error: {message}")
             return None
         except ReplayMismatch as exc:
-            if not first:
-                raise _replay_error(suite.name, adapter.target_id, exc) from exc
-            # Nothing at all was recorded for this target: it was skipped or
-            # dropped when the recording was made. Not an outage.
+            unrecorded(adapter, exc, first)
             not_recorded.add(adapter.target_id)
             broken[adapter.target_id] = _NOT_RECORDED
             say(f"  skip {adapter.target_id}: {_NOT_RECORDED}")
@@ -267,10 +279,14 @@ async def run_suite(
 
     rng = random.Random(f"{settings.seed}:{suite.name}")
     observations: list[Observation] = []
-    total = repeats * len(taskset.tasks) * len(adapters)
+    targets = _build_targets(suite, taskset, http)
+    total = repeats * len(taskset.tasks) * len(targets)
     done = 0
     interrupted = False
     try:
+        for adapter in targets:
+            await prepare(adapter)
+        total = repeats * len(taskset.tasks) * len(adapters)
         for adapter in adapters:
             for _ in range(settings.warmup):
                 if adapter.target_id not in broken:
@@ -299,6 +315,9 @@ async def run_suite(
     # Refresh facts gathered while running (for example prices). A target that
     # failed on the client side is reported as skipped and its data dropped:
     # such failures say nothing about the service.
+    for adapter in targets:
+        if adapter.target_id not in infos:  # interrupted before its preparation
+            infos[adapter.target_id] = _target_info(adapter, "skipped", "run interrupted")
     for adapter in adapters:
         if adapter.target_id in not_recorded:
             infos[adapter.target_id] = _target_info(adapter, "skipped", _NOT_RECORDED)
