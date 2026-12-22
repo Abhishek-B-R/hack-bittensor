@@ -52,10 +52,10 @@ across four inference subnets (SN64, SN53, SN28, SN23) is built in and runs
 when an API key or a gamma-funded hotkey is supplied. Each subnet is one
 adapter file; there is a guide for writing new ones.
 
-In the committed sample run, SN19's nearest gateway answered about 80 ms
+In the committed sample run, SN19's nearest gateway answered about 70 ms
 faster than the Opentensor nodes, but its keyless tier failed every
-historical-block query and was rate limited on some calls; the report shows
-all of it, and declines a full ranking.
+historical-block query and its EU gateway was several hundred ms slower; the
+report shows all of it, and declines a full ranking.
 
 **How it uses Bittensor**
 
@@ -108,14 +108,13 @@ Solo (fill in your HackQuest profile).
    then the line "latency: no ranking supported by the data". Say why that
    is a feature.
 4. **1:10 HTML report (60 s).** Open `reports/sample/report.html`.
-   * RPC table: SN19's nearest gateway about 80 ms faster than the
-     Opentensor nodes, its EU gateway not separable from them, with CIs.
-     Errors column: HTTP 429 from the keyless tier, counted as unavailable.
+   * RPC table: SN19's nearest gateway about 70 ms faster than the
+     Opentensor nodes, its EU gateway far slower in this run, with CIs.
    * Correctness by task: SN19 keyless fails `historical-block-hash`
      (free tier limited to 10,000 blocks). Available, but wrong, and one
      task of eight is not enough to claim a quality difference.
-   * Verdicts: expand "Unresolved pairs": EU gateway vs Opentensor not
-     separable; a real but sub-10 ms difference counts as a tie.
+   * Verdicts: expand "Unresolved pairs": US East gateway vs Opentensor
+     not separable; a real but sub-10 ms difference counts as a tie.
    * Supported statements with Holm p-values.
    * Price table: 24 models offered by two or more subnets.
    * Metagraph: SN23 pays one miner, SN22 spreads incentive over 244.
