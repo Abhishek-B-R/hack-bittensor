@@ -118,14 +118,17 @@ class Example(JsonRpcAdapter):
   failures. Use `ErrorKind.PROTOCOL_ERROR` when the service answered in its
   documented error format (counted as available, quality 0). Transport,
   HTTP status and JSON errors are already raised by `self.http`.
-* `cost_usd` is money actually charged for the attempt: `0.0` for free
-  tiers, `None` if unknown. Put list prices in `self.facts` and describe
+* `cost_usd` is the cost of the attempt: `0.0` for free tiers, an estimate
+  at list price where usage is reported, `None` if unknown (never guess). Put list prices in `self.facts` and describe
   them in `pricing_note`.
 * `prepare(kind)` runs once per suite. Raise `MissingCredentials` (or
   `SkipTarget`) to skip the target with a reason. Never raise for a missing
   key inside `run()`.
 * Read secrets only from environment variables, and never put them in
   `facts`, error messages or values. Recordings do not store request headers.
+  Call `self.http.register_secret(value)` for any key you send, so that a
+  service echoing it back is redacted (the `authorization` header is
+  registered automatically).
 * Do not call miners directly unless the subnet invites it: most miners only
   accept validators, and probing them is unwelcome load.
 
