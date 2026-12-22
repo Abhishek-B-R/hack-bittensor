@@ -19,7 +19,7 @@ from typing import Any
 
 from .adapters import Adapter, SkipTarget, build_adapter
 from .config import ConfigError, RunSettings, SuiteConfig
-from .http import AdapterError, Http
+from .http import AdapterError, Http, ReplayMismatch
 from .results import ANSWERED_ERROR_KINDS, ErrorKind, Observation, TargetInfo
 from .tasks import MISSING, SuiteKind, Task, TaskSet, load_taskset, score, score_consensus, select
 
@@ -28,10 +28,18 @@ log = logging.getLogger(__name__)
 # Backstop on top of the per-request HTTP timeout (which is enforced in
 # Http after pacing). Only a misbehaving adapter should ever reach it.
 _GUARD_S = 5.0
+_NOT_RECORDED = "not in the recording (skipped or dropped when it was recorded)"
 
 
 class TargetBroken(Exception):
     """An adapter failed on the client side; the target is taken out of the run."""
+
+
+def _replay_error(suite: str, target: str, exc: ReplayMismatch) -> ConfigError:
+    return ConfigError(
+        f"suite {suite!r}: the recording does not match this run ({target}: {exc}). "
+        "Replay with the config used to record (same suites, targets, repeats and warmup)."
+    )
 
 
 Progress = Callable[[str], None]
@@ -46,6 +54,8 @@ class SuiteResult:
     tasks: list[Task]
     targets: list[TargetInfo]
     observations: list[Observation] = field(default_factory=list)
+    #: True when the run was cancelled (Ctrl-C) before every round finished.
+    interrupted: bool = False
 
     def by_target(self) -> dict[str, list[Observation]]:
         grouped: dict[str, list[Observation]] = {
@@ -104,8 +114,13 @@ async def _attempt(
         return _failed(
             adapter, task, repeat, ErrorKind.TIMEOUT, f"no answer within {guard_s:.0f} s"
         )
-    except ConfigError:
+    except (ConfigError, ReplayMismatch):
         raise
+    except asyncio.CancelledError as exc:
+        current = asyncio.current_task()
+        if current is not None and current.cancelling():
+            raise  # the run itself is being cancelled (Ctrl-C)
+        raise TargetBroken("adapter raised CancelledError") from exc
     except Exception as exc:
         # Not the service's fault (for example a wallet that cannot sign or an
         # adapter bug): never count it against the service.
@@ -210,6 +225,8 @@ async def run_suite(
             reason = str(exc)
         except AdapterError as exc:
             reason = f"preparation failed: {exc.message}"
+        except ReplayMismatch:
+            reason = _NOT_RECORDED
         except ConfigError:
             raise
         except Exception as exc:  # client-side failure, e.g. a wallet that will not load
@@ -219,47 +236,73 @@ async def run_suite(
             adapters.append(adapter)
             infos[adapter.target_id] = _target_info(adapter, "ran")
             continue
+        reason = http.scrub(reason)
         infos[adapter.target_id] = _target_info(adapter, "skipped", reason)
         say(f"  skip {adapter.target_id}: {reason}")
 
     broken: dict[str, str] = {}
+    not_recorded: set[str] = set()
+    attempted: set[str] = set()
 
     async def attempt(adapter: Adapter, task: Task, repeat: int) -> Observation | None:
+        first = adapter.target_id not in attempted
+        attempted.add(adapter.target_id)
         try:
             return await _attempt(adapter, taskset.kind, task, repeat, guard_s)
         except TargetBroken as exc:
-            log.warning("target %s taken out of the run: %s", adapter.target_id, exc)
-            broken[adapter.target_id] = str(exc)
-            say(f"  drop {adapter.target_id}: client-side error: {exc}")
+            message = http.scrub(str(exc))
+            log.warning("target %s taken out of the run: %s", adapter.target_id, message)
+            broken[adapter.target_id] = message
+            say(f"  drop {adapter.target_id}: client-side error: {message}")
+            return None
+        except ReplayMismatch as exc:
+            if not first:
+                raise _replay_error(suite.name, adapter.target_id, exc) from exc
+            # Nothing at all was recorded for this target: it was skipped or
+            # dropped when the recording was made. Not an outage.
+            not_recorded.add(adapter.target_id)
+            broken[adapter.target_id] = _NOT_RECORDED
+            say(f"  skip {adapter.target_id}: {_NOT_RECORDED}")
             return None
 
     rng = random.Random(f"{settings.seed}:{suite.name}")
-    for adapter in adapters:
-        for _ in range(settings.warmup):
-            if adapter.target_id not in broken:
-                await attempt(adapter, taskset.tasks[0], -1)
-
     observations: list[Observation] = []
     total = repeats * len(taskset.tasks) * len(adapters)
     done = 0
-    for repeat in range(repeats):
-        for task in taskset.tasks:
-            order = adapters[:]
-            rng.shuffle(order)  # shuffle all, so dropping a target keeps others' order
-            for adapter in order:
-                done += 1
-                if adapter.target_id in broken:
-                    continue
-                obs = await attempt(adapter, task, repeat)
-                if obs is not None:
-                    observations.append(obs)
-        say(f"  {suite.name}: round {repeat + 1}/{repeats} ({done}/{total} attempts)")
+    interrupted = False
+    try:
+        for adapter in adapters:
+            for _ in range(settings.warmup):
+                if adapter.target_id not in broken:
+                    await attempt(adapter, taskset.tasks[0], -1)
+        for repeat in range(repeats):
+            for task in taskset.tasks:
+                order = adapters[:]
+                rng.shuffle(order)  # shuffle all, so dropping a target keeps others' order
+                for adapter in order:
+                    done += 1
+                    if adapter.target_id in broken:
+                        continue
+                    obs = await attempt(adapter, task, repeat)
+                    if obs is not None:
+                        observations.append(obs)
+            say(f"  {suite.name}: round {repeat + 1}/{repeats} ({done}/{total} attempts)")
+    except asyncio.CancelledError:
+        # Ctrl-C: keep what was measured. Returning normally ends the
+        # cancellation; the caller reports the partial run and exits 130.
+        current = asyncio.current_task()
+        if current is not None:
+            current.uncancel()
+        interrupted = True
+        say(f"  {suite.name}: interrupted after {done}/{total} attempts")
 
     # Refresh facts gathered while running (for example prices). A target that
     # failed on the client side is reported as skipped and its data dropped:
     # such failures say nothing about the service.
     for adapter in adapters:
-        if adapter.target_id in broken:
+        if adapter.target_id in not_recorded:
+            infos[adapter.target_id] = _target_info(adapter, "skipped", _NOT_RECORDED)
+        elif adapter.target_id in broken:
             reason = f"client-side error, target dropped: {broken[adapter.target_id]}"
             infos[adapter.target_id] = _target_info(adapter, "skipped", reason)
         else:
@@ -274,4 +317,5 @@ async def run_suite(
         tasks=list(taskset.tasks),
         targets=list(infos.values()),
         observations=_score_all(taskset, observations),
+        interrupted=interrupted,
     )
