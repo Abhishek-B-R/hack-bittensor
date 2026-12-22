@@ -1,0 +1,21 @@
+# Config used to record tests/fixtures/sn19/recording.jsonl from the live
+# services (see tests/fixtures/README.md). Replayed by tests/test_sn19_adapter.py.
+output_dir = "out"
+
+[run]
+repeats = 2
+warmup = 1
+seed = 7
+min_pairs = 4
+host_min_interval_s = 1.0
+
+[[suite]]
+name = "bittensor-rpc"
+tasks = "../../../tasks/bittensor_rpc.toml"
+targets = [
+  { adapter = "sn19_blockmachine", options = { region = "dynamic" } },
+  { adapter = "opentensor_public", options = { node = "entrypoint" } },
+]
+
+[metagraph]
+enabled = false
