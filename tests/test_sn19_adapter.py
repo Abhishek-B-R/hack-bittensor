@@ -19,8 +19,8 @@ import pytest
 
 from subnetbench.adapters import build_adapter
 from subnetbench.config import load_config
-from subnetbench.http import HostPacer, Http, Replayer, build_client
-from subnetbench.results import ErrorKind
+from subnetbench.http import HostPacer, Http, Recorder, Replayer, build_client
+from subnetbench.results import ErrorKind, Observation
 from subnetbench.runner import SuiteResult, run_suite
 from subnetbench.tasks import Expectation, Task
 
@@ -54,7 +54,7 @@ def test_every_attempt_was_answered(suite: SuiteResult) -> None:
 
 
 def test_known_answers_score_one(suite: SuiteResult) -> None:
-    by_task = {}
+    by_task: dict[str, list[Observation]] = {}
     for o in _sn19(suite):
         by_task.setdefault(o.task_id, []).append(o)
     for task in ("chain-name", "genesis-hash", "token-symbol", "evm-chain-id", "finalized-head"):
@@ -100,11 +100,28 @@ def test_replay_is_deterministic() -> None:
     assert [o.to_dict() for o in a.observations] == [o.to_dict() for o in b.observations]
 
 
-def test_recording_contains_no_request_headers() -> None:
-    for line in (FIXTURES / "recording.jsonl").read_text().splitlines():
-        entry = json.loads(line)
-        assert "headers" not in entry
-        assert "authorization" not in line.lower()
+def test_recorder_never_stores_request_headers(tmp_path: Path) -> None:
+    """Record a request that carries a credential header and inspect the file."""
+    secret = "sk-header-only-0123456789"
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        assert req.headers["authorization"] == f"Bearer {secret}"
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": "Bittensor"})
+
+    async def go() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            http = Http(client, HostPacer(0, enabled=False), recorder=Recorder(tmp_path))
+            await http.request(
+                "POST", "https://node.example", json_body={"m": 1},
+                headers={"authorization": f"Bearer {secret}"},
+            )  # fmt: skip
+
+    asyncio.run(go())
+    text = (tmp_path / "recording.jsonl").read_text()
+    entry = json.loads(text)
+    assert "headers" not in entry
+    assert secret not in text
+    assert "authorization" not in text.lower()
 
 
 # Synthetic error paths (not recorded traffic).

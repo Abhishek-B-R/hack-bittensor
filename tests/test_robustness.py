@@ -408,3 +408,188 @@ def test_single_use_signatures_are_not_accumulated() -> None:
     http._register_headers({"Authorization": "Bearer sk-live-12345678"})
     assert "sk-live-12345678" in http._secrets
     assert not any(s.startswith("sig-") for s in http._secrets)
+
+
+CHUTES_CATALOG = {"data": [{"id": "m-x", "price": {"input": {"usd": 1}, "output": {"usd": 2}}}]}
+
+
+def test_identical_replay_keeps_skips_and_uses_every_exchange(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A target skipped when recorded must not consume another target's exchanges."""
+    monkeypatch.delenv("CHUTES_API_KEY", raising=False)
+    monkeypatch.delenv("SUBNETBENCH_WALLET_NAME", raising=False)
+    root = Path(__file__).resolve().parent.parent
+    chat = SuiteConfig(
+        name="chat",
+        tasks=root / "tasks" / "chat.toml",
+        repeats=1,
+        targets=[TargetConfig(adapter="sn64_chutes", options={"model": "m-x"})],
+    )
+    catalog = SuiteConfig(
+        name="cat",
+        tasks=root / "tasks" / "service_catalog.toml",
+        repeats=3,
+        targets=[TargetConfig(adapter="sn64_chutes")],
+    )
+    settings = RunSettings(warmup=1, host_min_interval_s=0)
+    rec = tmp_path / "rec"
+
+    async def go(**kw: Any) -> tuple[list[SuiteResult], Http]:
+        def handler(req: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json=CHUTES_CATALOG)
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            http = Http(client, HostPacer(0, enabled=False), **kw)
+            return [await run_suite(s, settings, http) for s in (chat, catalog)], http
+
+    recorded, _ = asyncio.run(go(recorder=Recorder(rec)))
+    replayer = Replayer(rec)
+    replayed, _ = asyncio.run(go(replayer=replayer))
+    for a, b in zip(recorded, replayed, strict=True):
+        assert [(t.status, t.skip_reason) for t in a.targets] == [
+            (t.status, t.skip_reason) for t in b.targets
+        ]
+        assert [o.to_dict() for o in a.observations] == [o.to_dict() for o in b.observations]
+    assert replayed[0].targets[0].status == "skipped"
+    assert replayer.remaining == 0
+
+
+def test_replay_is_independent_of_target_order(tmp_path: Path) -> None:
+    ok = httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": "Bittensor"})
+    rec = tmp_path / "rec"
+    recorded = _run(
+        _suite(tmp_path, "lite", "archive", repeats=2), lambda r: ok, recorder=Recorder(rec)
+    )
+    replayer = Replayer(rec)
+    replayed = _run(_suite(tmp_path, "archive", "lite", repeats=2), lambda r: ok, replayer=replayer)
+
+    def rows(res: SuiteResult) -> list[tuple[str, str, int, float | None]]:
+        return sorted((o.target_id, o.task_id, o.repeat, o.latency_s) for o in res.observations)
+
+    assert rows(recorded) == rows(replayed)
+    assert replayer.remaining == 0
+
+
+def test_saygm_uses_published_retail_not_the_cheapest_route() -> None:
+    payload = {
+        "data": [
+            {
+                "id": "m",
+                "pricing": {
+                    "dimensions": {"input_per_mtok_ndollars": 1e8, "output_per_mtok_ndollars": 2e8}
+                },
+                "price_range": {
+                    "ceiling": {
+                        "basis": "published_retail",
+                        "dimensions": {
+                            "input_per_mtok_ndollars": 3e8,
+                            "output_per_mtok_ndollars": 6e8,
+                        },
+                    }
+                },
+            },
+            {
+                "id": "old",
+                "pricing": {
+                    "dimensions": {"input_per_mtok_ndollars": 1e9, "output_per_mtok_ndollars": 1e9}
+                },
+            },
+        ]
+    }
+    adapter = build_adapter("sn28_saygm", {}, Http(httpx.AsyncClient(), HostPacer(0)))
+    assert isinstance(adapter, OpenAIChatAdapter)
+    prices = adapter.parse_prices(payload)
+    assert prices["m"] == pytest.approx((0.3, 0.6))
+    assert prices["old"] == pytest.approx((1.0, 1.0))
+
+
+def test_paid_warmup_cost_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ENGY_API_KEY", "sk-engy-test-key")
+    tasks = tmp_path / "chat.toml"
+    tasks.write_text(
+        'name = "c"\nkind = "chat"\n[[task]]\nid = "a"\n'
+        'request = { prompt = "2+2?" }\nexpect = { kind = "number", value = 4 }\n'
+    )
+    suite = SuiteConfig(
+        name="chat", tasks=tasks, repeats=1,
+        targets=[TargetConfig(adapter="sn53_engy", options={"model": "m-1"})],
+    )  # fmt: skip
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.method == "GET":
+            return httpx.Response(200, json=ENGY_CATALOG)
+        usage = {"prompt_tokens": 1000, "completion_tokens": 500}
+        return httpx.Response(
+            200, json={"choices": [{"message": {"content": "4"}}], "usage": usage}
+        )
+
+    async def go() -> SuiteResult:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            http = Http(client, HostPacer(0, enabled=False))
+            return await run_suite(suite, RunSettings(warmup=1, host_min_interval_s=0), http)
+
+    res = asyncio.run(go())
+    assert res.targets[0].extra["warmup_cost_usd"] == pytest.approx(0.002)
+    assert [o.cost_usd for o in res.observations] == [pytest.approx(0.002)]
+
+
+class _StreamingTransport(httpx.AsyncBaseTransport):
+    """Serves a body in chunks without reading it first, like a real network."""
+
+    def __init__(self, body: bytes, encoding: str):
+        self.body, self.encoding = body, encoding
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        body = self.body
+
+        async def chunks() -> Any:
+            for i in range(0, len(body), 4096):
+                yield body[i : i + 4096]
+
+        headers = {"content-encoding": self.encoding, "content-type": "application/json"}
+        return httpx.Response(200, headers=headers, stream=_Chunks(chunks()))
+
+
+class _Chunks(httpx.AsyncByteStream):
+    def __init__(self, it: Any):
+        self._it = it
+
+    async def __aiter__(self) -> Any:
+        async for chunk in self._it:
+            yield chunk
+
+
+def _stream_fetch(body: bytes, encoding: str) -> Observation:
+    async def go() -> Observation:
+        async with httpx.AsyncClient(transport=_StreamingTransport(body, encoding)) as client:
+            http = Http(client, HostPacer(0, enabled=False), max_response_bytes=1 << 20)
+            adapter = build_adapter("opentensor_public", {"node": "lite"}, http)
+            task_set_path = Path(__file__).resolve().parent.parent / "tasks" / "bittensor_rpc.toml"
+            from subnetbench.runner import _attempt
+            from subnetbench.tasks import load_taskset
+
+            task = load_taskset(task_set_path).tasks[0]
+            return await _attempt(adapter, "jsonrpc", task, 0, 10.0)
+
+    return asyncio.run(go())
+
+
+def test_streamed_gzip_is_decoded_by_the_bounded_decoder() -> None:
+    body = gzip.compress(b'{"jsonrpc":"2.0","id":1,"result":"Bittensor"}')
+    obs = _stream_fetch(body, "gzip")
+    assert obs.available and obs.value == "Bittensor"
+
+
+def test_streamed_gzip_bomb_is_stopped_at_the_cap() -> None:
+    obs = _stream_fetch(gzip.compress(b"0" * (64 << 20)), "gzip")
+    assert obs.error_kind is ErrorKind.INVALID_RESPONSE
+    assert "larger than" in (obs.error or "")
+
+
+def test_duplicate_builtin_adapter_names_are_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    from subnetbench import adapters
+
+    monkeypatch.setattr(adapters, "_BUILTIN", (*adapters._BUILTIN, adapters._BUILTIN[0]))
+    with pytest.raises(ConfigError, match="registered twice"):
+        adapters.registry()
