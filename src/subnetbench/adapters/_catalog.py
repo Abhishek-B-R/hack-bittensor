@@ -31,7 +31,7 @@ class CatalogAdapter(Adapter):
         payload, latency = await self.http.get_json(self.catalog_url)
         try:
             summary = self.summarise(payload)
-        except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        except (KeyError, TypeError, ValueError, AttributeError, ArithmeticError) as exc:
             summary = {"conforms": False, "problem": f"{type(exc).__name__}: {exc}"[:200]}
         if not isinstance(summary.get("conforms"), bool):
             raise AdapterError(
@@ -44,17 +44,23 @@ class CatalogAdapter(Adapter):
         return AdapterOutput(summary, latency, 0.0)
 
 
+#: Upper bound on a raw price value. SayGM quotes nano-dollars per 1M tokens,
+#: so real values reach ~1e9; anything near 1e15 is not a real price.
+MAX_PRICE = 1e15
+
+
 def as_float(value: Any) -> float | None:
-    """Parse a finite price that may be a number or a numeric string."""
-    if isinstance(value, bool):
+    """Parse a price: a finite, non-negative number or numeric string, else ``None``.
+
+    Prices above :data:`MAX_PRICE` (USD per 1M tokens, or the adapter's unit
+    before conversion) are rejected as nonsense rather than trusted.
+    """
+    if isinstance(value, bool) or not isinstance(value, int | float | str):
         return None
-    if isinstance(value, int | float):
+    try:
         result = float(value)
-    elif isinstance(value, str):
-        try:
-            result = float(value)
-        except ValueError:
-            return None
-    else:
+    except (ValueError, OverflowError):
         return None
-    return result if math.isfinite(result) else None
+    if not math.isfinite(result) or result < 0 or result > MAX_PRICE:
+        return None
+    return result

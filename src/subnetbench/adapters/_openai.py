@@ -7,9 +7,10 @@ the same adapter serves the ``catalog`` suite (free) and the ``chat`` suite
 
 from __future__ import annotations
 
+import math
 import os
 from abc import abstractmethod
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar, Literal, TypeGuard
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -21,6 +22,18 @@ from ..tasks import SuiteKind, Task
 from . import _btauth
 from ._catalog import CatalogAdapter, as_float
 from .base import AdapterOutput, MissingCredentials, SkipTarget
+
+_MAX_TOKENS_PER_ATTEMPT = 10_000_000
+#: Real catalogs list a few hundred models at most.
+_MAX_PRICED_MODELS_KEPT = 1000
+
+
+def _valid_token_count(value: Any) -> TypeGuard[int]:
+    return (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and 0 <= value <= _MAX_TOKENS_PER_ATTEMPT
+    )
 
 
 class ChatOptions(BaseModel):
@@ -88,9 +101,17 @@ class OpenAIChatAdapter(CatalogAdapter):
         ids = self.model_ids(payload)
         prices = self.parse_prices(payload)
         self._catalog_ids = frozenset(i for i in ids if isinstance(i, str))
+        # Bound what goes into the report: a hostile or broken catalog with
+        # huge numbers of models must not balloon report.json.
+        kept = sorted(prices)[:_MAX_PRICED_MODELS_KEPT]
+        model = self.chat_options.model
+        if model in prices and model not in kept:
+            kept.append(model)
         self.facts["prices_usd_per_mtok"] = {
-            m: {"input": p[0], "output": p[1]} for m, p in sorted(prices.items())
+            m: {"input": prices[m][0], "output": prices[m][1]} for m in sorted(kept)
         }
+        if len(kept) < len(prices):
+            self.facts["prices_omitted"] = len(prices) - len(kept)
         summary: dict[str, Any] = {
             "conforms": bool(ids) and all(isinstance(i, str) and i for i in ids) and bool(prices),
             "models": len(ids),
@@ -113,6 +134,8 @@ class OpenAIChatAdapter(CatalogAdapter):
             self._auth_mode = "replay"
         elif auth in ("auto", "bearer") and key_present:
             self._auth_mode = "bearer"
+            assert self.api_key_env is not None
+            self.http.register_secret(os.environ[self.api_key_env])
         elif auth in ("auto", "btauth") and _btauth.wallet_configured():
             self._auth_mode = "btauth"
             doc, _ = await self.http.get_json(self.services_document_url)
@@ -124,9 +147,14 @@ class OpenAIChatAdapter(CatalogAdapter):
                 self._wallet = _btauth.load_wallet()
                 _btauth.check_wallet(self._wallet, self._receiver)
             except Exception as exc:  # the SDK raises several types for bad wallets
+                detail = str(exc)
+                custom_path = os.environ.get(_btauth.WALLET_PATH_ENV)
+                if custom_path:  # keep the machine's layout out of reports
+                    detail = detail.replace(os.path.expanduser(custom_path), "<wallet path>")
+                    detail = detail.replace(custom_path, "<wallet path>")
                 raise MissingCredentials(
                     f"wallet {os.environ.get(_btauth.WALLET_NAME_ENV)!r} cannot sign: "
-                    f"{type(exc).__name__}: {exc}"[:300]
+                    f"{type(exc).__name__}: {detail}"[:300]
                 ) from exc
         else:
             how = []
@@ -161,15 +189,21 @@ class OpenAIChatAdapter(CatalogAdapter):
         raise RuntimeError("prepare() was not called for the chat suite")
 
     def _cost(self, usage: Any) -> float | None:
+        """Estimated cost at the catalog's list price; ``None`` when not computable.
+
+        Token counts must be plain non-negative integers within a sane bound,
+        so a service cannot produce negative, boolean or overflowing costs.
+        """
         prices = self.facts.get("prices_usd_per_mtok", {}).get(self.chat_options.model)
         if not prices or not isinstance(usage, dict):
             return None
         prompt = usage.get("prompt_tokens")
         completion = usage.get("completion_tokens")
-        if not isinstance(prompt, int) or not isinstance(completion, int):
+        if not (_valid_token_count(prompt) and _valid_token_count(completion)):
             return None
         total = prompt * float(prices["input"]) + completion * float(prices["output"])
-        return total / 1_000_000
+        cost = total / 1_000_000
+        return cost if math.isfinite(cost) else None
 
     async def run(self, kind: SuiteKind, task: Task) -> AdapterOutput:
         if kind == "catalog":
