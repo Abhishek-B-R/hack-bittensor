@@ -107,12 +107,14 @@ Solo (fill in your HackQuest profile).
    then the line "latency: no ranking supported by the data". Say why that
    is a feature.
 4. **1:10 HTML report (60 s).** Open `reports/sample/report.html`.
-   * RPC table: SN19's nearest gateway about 60 ms faster than the
-     Opentensor nodes, its EU gateway about 18 ms slower, with CIs.
+   * RPC table: SN19's nearest gateway about 80 ms faster than the
+     Opentensor nodes, its EU gateway not separable from them, with CIs.
+     Errors column: HTTP 429 from the keyless tier, counted as unavailable.
    * Correctness by task: SN19 keyless fails `historical-block-hash`
-     (free tier limited to 10,000 blocks). Available, but wrong.
-   * Verdicts: expand "Unresolved pairs": US East gateway vs Opentensor
-     not separable; a real but sub-10 ms difference counts as a tie.
+     (free tier limited to 10,000 blocks). Available, but wrong, and one
+     task of eight is not enough to claim a quality difference.
+   * Verdicts: expand "Unresolved pairs": EU gateway vs Opentensor not
+     separable; a real but sub-10 ms difference counts as a tie.
    * Supported statements with Holm p-values.
    * Price table: 24 models offered by two or more subnets.
    * Metagraph: SN23 pays one miner, SN22 spreads incentive over 244.
