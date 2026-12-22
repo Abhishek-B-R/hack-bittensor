@@ -35,7 +35,9 @@ pip install -e .
 
 This installs the `subnetbench` command and the official `bittensor` SDK
 (used for metagraph reads and btauth signing). For development, use
-`pip install -e '.[dev]'`.
+`pip install -e '.[dev]'`. Run it from a clone: the default configs
+(`configs/`) and task sets (`tasks/`) live in the repository, not in the
+installed package.
 
 ## Run
 
@@ -102,10 +104,14 @@ What the sample run found (one vantage point, 2026-12-22):
   request per target. Median with percentile bootstrap interval; Wilcoxon
   signed-rank test on paired differences (exact up to 50 pairs, matching
   SciPy).
-* **Quality**: mean task score; exact McNemar for pass/fail scores,
-  Wilcoxon otherwise.
-* **Cost**: money actually charged per attempt (free tiers are $0), plus the
-  provider's list price where it publishes one.
+* **Quality**: mean score per task. Pairs are compared per task (rounds
+  averaged), because a task's expected answer is fixed and repeating it
+  adds no independent evidence: exact McNemar when every task mean is 0 or
+  1, Wilcoxon otherwise, at least `min_tasks` shared tasks.
+* **Cost**: $0 on free tiers; for chat, an estimate from the reported token
+  usage at the catalog's list price (cache discounts and per-request fees
+  are not modelled). A total is shown only when every answered attempt has
+  a known cost; otherwise the report says how many it covers.
 * **Ranking rule**: all pairs of a metric are Holm-adjusted together. A
   ranking is printed only if every pair differs significantly in the order
   shown, has at least `min_pairs` shared items, and, for latency, differs by
@@ -119,8 +125,9 @@ statsmodels reference values (`tests/test_stats.py`).
 ## Credentials for the chat suite
 
 Copy `.env.example` to `.env` and fill in what you have. subnetbench reads
-`.env` without overriding existing variables and never writes keys
-anywhere (recordings do not store request headers).
+`.env` without overriding existing variables. Recordings do not store
+request headers, and a key that a service echoes back in a response or an
+error is replaced by `<redacted>` before anything is written.
 
 | Subnet | Bearer API key | btauth/1 (gamma-funded hotkey) |
 | --- | --- | --- |
@@ -191,7 +198,9 @@ pytest && ruff check src tests && mypy
 * Quality scoring is automatic and deliberately narrow (known answers,
   consensus, contract shape). It is not a capability benchmark.
 * Lite nodes keep about 300 blocks; tasks that need history are labelled.
-* Recording and replay must use the same config and seed.
+* Replay must use the config the recording was made with. A replay that
+  asks for an exchange the recording does not have stops with an error
+  instead of reporting an outage.
 
 ## License
 
