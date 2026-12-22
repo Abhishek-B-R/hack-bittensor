@@ -142,6 +142,7 @@ def build_report(
                 "alpha": settings.alpha,
                 "confidence": settings.confidence,
                 "min_pairs": settings.min_pairs,
+                "min_latency_effect_s": settings.min_latency_effect_s,
                 "bootstrap_resamples": settings.bootstrap_resamples,
                 "seed": settings.seed,
             },

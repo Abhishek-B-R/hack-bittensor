@@ -7,7 +7,9 @@ Ranking rule (per metric, never across metrics):
    share. Pairs with fewer than ``min_pairs`` informative items are not
    tested and count as "not distinguishable".
 3. Adjust the p-values of all tested pairs together with Holm-Bonferroni.
-4. Print a ranking only if *every* pair is significantly different at
+4. For latency, a significant difference smaller than
+   ``min_latency_effect_s`` counts as a tie (smallest effect of interest).
+5. Print a ranking only if *every* pair is significantly different at
    ``alpha`` in the direction of the order. Otherwise report no ranking and
    list the pairwise statements that are supported.
 
@@ -52,6 +54,7 @@ class AnalysisSettings:
     alpha: float = 0.05
     confidence: float = 0.95
     min_pairs: int = 10
+    min_latency_effect_s: float = 0.010
     bootstrap_resamples: int = 2000
     seed: int = 0
 
@@ -289,7 +292,9 @@ def compare(
         effect = _effect(metric, pairs, settings) if pairs else None
         better: str | None = None
         significant = test is not None and p_adj is not None and p_adj < settings.alpha
-        if significant and effect is not None and effect.estimate != 0:
+        threshold = settings.min_latency_effect_s if metric is Metric.LATENCY else 0.0
+        large_enough = effect is not None and abs(effect.estimate) >= max(threshold, 1e-12)
+        if significant and effect is not None and large_enough:
             a_wins = (effect.estimate < 0) == lower_better
             better = a if a_wins else b
         comparisons.append(Comparison(metric, a, b, len(pairs), test, p_adj, better, effect))
@@ -308,6 +313,11 @@ def compare(
         if c.test is None:
             problems.append(
                 f"{first} vs {second}: only {c.n_items} paired items (need {settings.min_pairs})"
+            )
+        elif c.better is None and c.p_adjusted is not None and c.p_adjusted < settings.alpha:
+            problems.append(
+                f"{first} vs {second}: significant (Holm p = {format_p(c.p_adjusted)}) but "
+                f"smaller than the {settings.min_latency_effect_s * 1000:g} ms threshold"
             )
         elif c.better != first:
             problems.append(
