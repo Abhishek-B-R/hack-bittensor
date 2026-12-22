@@ -51,6 +51,9 @@ class TestResult:
     statistic: float
     p_value: float
     n: int  # number of informative pairs (non-zero or discordant)
+    #: Which side the data lean to: +1 if A's values tend to be larger than B's
+    #: (W+ > W-, or more A-only successes), -1 if smaller, 0 if balanced.
+    direction: int = 0
 
 
 def quantile(values: Sequence[float], q: float) -> float:
@@ -172,25 +175,33 @@ def wilcoxon_signed_rank(differences: Sequence[float]) -> TestResult:
     w_plus = math.fsum(r for r, d in zip(ranks, nonzero, strict=True) if d > 0)
     w_minus = n * (n + 1) / 2.0 - w_plus
     statistic = min(w_plus, w_minus)
+    direction = (w_plus > w_minus) - (w_plus < w_minus)
     if n <= _WILCOXON_EXACT_MAX_N:
         # Average ranks are multiples of 0.5, so doubling makes them integers.
         doubled = [round(2 * r) for r in ranks]
         counts = _subset_sum_counts(doubled)
         k = round(2 * statistic)
-        p = 2.0 * math.fsum(counts[: k + 1]) / float(2**n)
-        return TestResult("wilcoxon-exact", statistic, min(1.0, p), n)
+        # Exact integer ratio: no float overflow however large the counts get.
+        p = (2 * sum(counts[: k + 1])) / (2**n)
+        return TestResult("wilcoxon-exact", statistic, min(1.0, p), n, direction)
     mean_w = n * (n + 1) / 4.0
     var_w = n * (n + 1) * (2 * n + 1) / 24.0 - sum(t**3 - t for t in ties) / 48.0
     if var_w <= 0:
-        return TestResult("wilcoxon-normal", statistic, 1.0, n)
+        return TestResult("wilcoxon-normal", statistic, 1.0, n, direction)
     z = (statistic - mean_w) / math.sqrt(var_w)
     p = 2.0 * _STD_NORMAL.cdf(-abs(z))
-    return TestResult("wilcoxon-normal", statistic, min(1.0, p), n)
+    return TestResult("wilcoxon-normal", statistic, min(1.0, p), n, direction)
 
 
-def _binom_cdf_half(k: int, n: int) -> float:
-    """P(X <= k) for X ~ Binomial(n, 0.5), computed exactly."""
-    return math.fsum(math.comb(n, i) for i in range(k + 1)) / float(2**n)
+def _binom_tail_count(k: int, n: int) -> int:
+    """Sum of C(n, i) for i = 0..k, as an exact integer."""
+    total = 0
+    term = 1  # C(n, 0)
+    for i in range(k + 1):
+        if i:
+            term = term * (n - i + 1) // i
+        total += term
+    return total
 
 
 def mcnemar_exact(only_a: int, only_b: int) -> TestResult:
@@ -205,8 +216,11 @@ def mcnemar_exact(only_a: int, only_b: int) -> TestResult:
     if n == 0:
         return TestResult("mcnemar-exact", 0.0, 1.0, 0)
     k = min(only_a, only_b)
-    p = 2.0 * _binom_cdf_half(k, n)
-    return TestResult("mcnemar-exact", float(k), min(1.0, p), n)
+    # Python divides big integers exactly into a correctly rounded float, so
+    # this neither overflows nor loses precision for any n.
+    p = (2 * _binom_tail_count(k, n)) / (2**n)
+    direction = (only_a > only_b) - (only_a < only_b)
+    return TestResult("mcnemar-exact", float(k), min(1.0, p), n, direction)
 
 
 def holm_adjust(p_values: Sequence[float]) -> list[float]:

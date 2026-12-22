@@ -148,3 +148,19 @@ def test_bootstrap_rejects_bad_arguments() -> None:
         bootstrap_interval([], median)
     with pytest.raises(ValueError):
         bootstrap_interval([1.0, 2.0], median, resamples=10)
+
+
+@pytest.mark.parametrize(
+    ("only_a", "only_b", "p_value"),
+    [(600, 500, 0.0028195449914364284), (5000, 4800, 0.04440414879984631), (1100, 0, 0.0)],
+)
+def test_mcnemar_large_n_does_not_overflow(only_a: int, only_b: int, p_value: float) -> None:
+    result = mcnemar_exact(only_a, only_b)
+    assert result.p_value == pytest.approx(p_value, rel=1e-9, abs=1e-300)
+    assert result.direction == (1 if only_a > only_b else -1)
+
+
+def test_tests_report_direction() -> None:
+    assert wilcoxon_signed_rank([1.0, 2.0, 3.0, -0.5]).direction == 1
+    assert wilcoxon_signed_rank([-1.0, -2.0, 0.5]).direction == -1
+    assert mcnemar_exact(3, 3).direction == 0
