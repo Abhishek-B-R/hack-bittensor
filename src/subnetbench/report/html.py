@@ -68,7 +68,20 @@ def _num(x: float | None, digits: int = 3) -> str:
 def _usd(x: float | None) -> str:
     if x is None:
         return "unknown"
+    if not isinstance(x, int | float) or isinstance(x, bool):
+        return _e(x)
     return "$0" if x == 0 else f"${x:.6f}"
+
+
+def _cost_coverage(summary: Mapping[str, Any]) -> str:
+    """Flag a per-attempt cost that covers only some answered attempts."""
+    known = summary.get("cost_known_attempts")
+    answered = summary.get("available")
+    if not isinstance(known, int) or not isinstance(answered, int) or not known:
+        return ""
+    if known >= answered:
+        return ""
+    return f" <span class=muted>(from {known} of {answered} answered)</span>"
 
 
 def _ci(iv: Mapping[str, float] | None, fmt: Any) -> str:
@@ -234,6 +247,7 @@ def _suite(suite: Mapping[str, Any]) -> str:
                 _ms(s["latency_p90_s"]),
                 _ci(s["quality_mean"], lambda x: f"{x:.3f}"),
                 _usd(s["cost_usd_per_attempt"])
+                + _cost_coverage(s)
                 + f"<br><span class=muted>{_e(t['pricing_note'])}</span>",
                 _e(errs),
             ]
@@ -378,8 +392,11 @@ def _methods(meta: Mapping[str, Any]) -> str:
         f"{_e(meta['config'].get('run', {}).get('warmup', 1))} unrecorded warm-up request(s) "
         "per target. Medians with percentile bootstrap intervals; paired comparisons with "
         "the Wilcoxon signed-rank test (exact up to 50 pairs).</li>"
-        "<li>Quality: mean task score. Binary scores use exact McNemar, graded scores "
-        "Wilcoxon.</li>"
+        "<li>Quality: mean score per task, averaged over rounds. Pairs are compared per "
+        "task (a task's expected answer is fixed, so repeating it adds no independent "
+        "evidence), with exact McNemar when every task mean is 0 or 1, otherwise "
+        f"Wilcoxon; fewer than {_e(a.get('min_tasks', 'n/a'))} shared tasks are not "
+        "tested.</li>"
         f"<li>All pairs of a metric are Holm-adjusted together at alpha = {_e(a['alpha'])}. "
         "Latency differences under "
         f"{_fmt(a.get('min_latency_effect_s', 0), 'g', 1000)} ms count as ties even when "
@@ -391,9 +408,9 @@ def _methods(meta: Mapping[str, Any]) -> str:
         f"bootstrap resamples, seed {_e(a['seed'])}.</li>"
         "<li>Significance comes from the rank test; the effect size shown is the median "
         "(latency) or mean (other metrics) of paired differences with a bootstrap interval. "
-        "For very small effects that interval can include zero while the rank test is "
-        "significant. Statistical significance is not practical significance: judge the "
-        "effect size.</li>"
+        "A pair is separated only when the test, the effect estimate and both ends of "
+        "that interval agree on the direction. Statistical significance is not practical "
+        "significance: judge the effect size.</li>"
         "<li>Latency is measured from one vantage point and includes its network path; it "
         "says nothing about other locations.</li></ul>"
     )
