@@ -1,0 +1,140 @@
+# Writing an adapter
+
+An adapter connects subnetbench to one subnet's service. Rule of thumb: one
+file per subnet in `src/subnetbench/adapters/`, named `sn<netuid>_<name>.py`,
+ending with `ADAPTER = YourClass`.
+
+## 1. Find what the subnet exposes
+
+Subnet services are published on chain. With the bittensor SDK installed
+(it comes with subnetbench):
+
+```bash
+btcli service list --all
+```
+
+```bash
+btcli service show --netuid 19 --json
+```
+
+`show` lists every operation with its `auth`: `open` needs nothing,
+`optional` works without credentials on a free tier, `hotkey` needs btauth/1
+from a gamma-funded hotkey. The services document also links the OpenAPI
+spec, pricing and the publisher hotkey (the btauth receiver).
+
+## 2. Pick a base class
+
+| Base | Suite kind | You implement |
+| --- | --- | --- |
+| `_jsonrpc.JsonRpcAdapter` | `jsonrpc` | `endpoint` |
+| `_catalog.CatalogAdapter` | `catalog` | `catalog_url`, `summarise(payload)` |
+| `_openai.OpenAIChatAdapter` | `catalog` and `chat` | `catalog_url`, `chat_url`, `services_document_url`, `parse_prices(payload)`, optionally `api_key_env` |
+| `base.Adapter` | anything | `kinds`, `run(kind, task)` |
+
+## 3. Example: a catalog adapter
+
+```python
+"""SN99 Example: what the subnet does, and which endpoint is used.
+
+Open: ``GET https://api.example.org/v1/models`` (link the services document).
+"""
+
+from __future__ import annotations
+
+from typing import Any, ClassVar
+
+from ..tasks import SuiteKind
+from ._catalog import CatalogAdapter
+
+
+class Example(CatalogAdapter):
+    """SN99 Example model catalog."""  # first line shows in `subnetbench adapters`
+
+    name: ClassVar[str] = "sn99_example"        # key used in config files
+    netuid: ClassVar[int | None] = 99           # None for non-subnet baselines
+    service: ClassVar[str] = "Example"          # label in reports
+    kinds: ClassVar[frozenset[SuiteKind]] = frozenset({"catalog"})
+    catalog_url: ClassVar[str] = "https://api.example.org/v1/models"
+
+    def summarise(self, payload: Any) -> dict[str, Any]:
+        models = payload.get("data", [])
+        return {
+            "conforms": bool(models) and all(isinstance(m.get("id"), str) for m in models),
+            "models": len(models),
+        }
+
+    @property
+    def pricing_note(self) -> str:
+        return "Catalog is free."
+
+
+ADAPTER = Example
+```
+
+Register it by adding `"sn99_example"` to `_BUILTIN` in
+`adapters/__init__.py`. A separate package can instead declare an entry
+point, with no change here:
+
+```toml
+[project.entry-points."subnetbench.adapters"]
+sn99_example = "my_package.sn99:Example"
+```
+
+Then use it in a config:
+
+```toml
+[[suite]]
+name = "service-catalog"
+tasks = "../tasks/service_catalog.toml"
+targets = [{ adapter = "sn99_example" }]
+```
+
+## 4. Options and variants
+
+If one subnet has several targets (regions, nodes, models), give the adapter
+a pydantic `Options` model and a `variant`. Options are validated when the
+config loads, and unknown keys are errors.
+
+```python
+class ExampleOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    region: Literal["eu", "us"] = "eu"
+
+class Example(JsonRpcAdapter):
+    Options: ClassVar[type[BaseModel]] = ExampleOptions
+
+    @property
+    def variant(self) -> str | None:
+        assert isinstance(self.options, ExampleOptions)
+        return self.options.region   # target id becomes sn99-example.eu
+```
+
+## 5. The contract
+
+* `run()` returns `AdapterOutput(value, latency_s, cost_usd)`. Always make
+  requests through `self.http` (`request` or `get_json`): it applies pacing,
+  measures latency, records and replays, and maps failures to error kinds.
+* Raise `subnetbench.http.AdapterError(ErrorKind.X, message, latency)` for
+  failures. Use `ErrorKind.PROTOCOL_ERROR` when the service answered in its
+  documented error format (counted as available, quality 0). Transport,
+  HTTP status and JSON errors are already raised by `self.http`.
+* `cost_usd` is money actually charged for the attempt: `0.0` for free
+  tiers, `None` if unknown. Put list prices in `self.facts` and describe
+  them in `pricing_note`.
+* `prepare(kind)` runs once per suite. Raise `MissingCredentials` (or
+  `SkipTarget`) to skip the target with a reason. Never raise for a missing
+  key inside `run()`.
+* Read secrets only from environment variables, and never put them in
+  `facts`, error messages or values. Recordings do not store request headers.
+* Do not call miners directly unless the subnet invites it: most miners only
+  accept validators, and probing them is unwelcome load.
+
+## 6. Test it with a recording
+
+```bash
+subnetbench run -c my_config.toml --record tests/fixtures/sn99 --no-metagraph
+```
+
+Then replay it in a test, as `tests/test_sn19_adapter.py` does: build an
+`Http` with `Replayer(path)`, run the suite and assert on observations. Read
+the recording before committing it; it contains response bodies.
