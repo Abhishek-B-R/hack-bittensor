@@ -44,6 +44,8 @@ def registry() -> dict[str, type[Adapter]]:
     for module_name in _BUILTIN:
         module = importlib.import_module(f"{__name__}.{module_name}")
         cls = module.ADAPTER
+        if cls.name in found:
+            raise ConfigError(f"adapter name {cls.name!r} is registered twice")
         found[cls.name] = cls
     for ep in entry_points(group="subnetbench.adapters"):
         cls = ep.load()
