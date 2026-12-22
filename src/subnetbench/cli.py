@@ -7,6 +7,7 @@ import asyncio
 import json
 import logging
 import sys
+import unicodedata
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,17 +18,27 @@ from .adapters import registry
 from .analysis import AnalysisSettings
 from .config import BenchConfig, ConfigError, RunSettings, load_config, load_dotenv
 from .http import HostPacer, Http, Recorder, Replayer, build_client
-from .metagraph import MetagraphFailure, MetagraphSummary, fetch_summaries
-from .report import build_report, render_html
+from .metagraph import MetagraphFailure, MetagraphSummary, display_network, fetch_summaries
+from .report import build_report, finite_json, render_html
 from .runner import SuiteResult, run_suite, validate_suites
 
 DEFAULT_CONFIG = Path("configs/bench.toml")
 
 
+def _plain(text: str) -> str:
+    """Drop control characters (keeping newlines): third-party text such as error
+    bodies and on-chain subnet names must not drive the terminal (escape codes)."""
+    return "".join(ch for ch in text if ch == "\n" or not unicodedata.category(ch).startswith("C"))
+
+
+def _out(text: str) -> None:
+    print(_plain(text))
+
+
 def _say(quiet: bool) -> Any:
     def emit(msg: str) -> None:
         if not quiet:
-            print(msg, file=sys.stderr, flush=True)
+            print(_plain(msg), file=sys.stderr, flush=True)
 
     return emit
 
@@ -68,6 +79,7 @@ def _relative(path: Path) -> str:
 def _config_for_report(cfg: BenchConfig, base: Path, out_dir: Path) -> dict[str, Any]:
     data = cfg.model_dump(mode="json")
     data["output_dir"] = _portable(out_dir, base)
+    data["metagraph"]["network"] = display_network(cfg.metagraph.network)
     for suite, original in zip(data["suites"], cfg.suites, strict=True):
         suite["tasks"] = _portable(original.tasks, base)
     return data
@@ -77,18 +89,21 @@ def _write(report: dict[str, Any], out_dir: Path) -> tuple[Path, Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     json_path = out_dir / "report.json"
     html_path = out_dir / "report.html"
-    json_path.write_text(json.dumps(report, indent=2, sort_keys=False) + "\n", encoding="utf-8")
+    # Strict JSON: a stray NaN or Infinity becomes null instead of an
+    # invalid file (allow_nan=False makes any miss here fail loudly).
+    text = json.dumps(finite_json(report), indent=2, allow_nan=False)
+    json_path.write_text(text + "\n", encoding="utf-8")
     html_path.write_text(render_html(report), encoding="utf-8")
     return json_path, html_path
 
 
 def _print_summary(report: dict[str, Any]) -> None:
     for suite in report["suites"]:
-        print(f"\n== {suite['name']} ({suite['kind']})")
+        _out(f"\n== {suite['name']} ({suite['kind']})")
         labels = {t["target_id"]: t["label"] for t in suite["targets"]}
         for t in suite["targets"]:
             if t["status"] != "ran":
-                print(f"  skipped {t['label']}: {t['skip_reason']}")
+                _out(f"  skipped {t['label']}: {t['skip_reason']}")
         for tid, s in suite["summaries"].items():
             lat = s["latency_median_s"]
             avail = s["availability"]
@@ -96,23 +111,23 @@ def _print_summary(report: dict[str, Any]) -> None:
             avail_txt = f"avail {avail['estimate'] * 100:5.1f}%" if avail else "avail   n/a"
             lat_txt = f"median {lat['estimate'] * 1000:6.0f} ms" if lat else "median    n/a   "
             qual_txt = f"quality {qual['estimate']:.3f}" if qual else "quality n/a"
-            print(f"  {labels.get(tid, tid):40s} {avail_txt}  {lat_txt}  {qual_txt}")
+            _out(f"  {labels.get(tid, tid):40s} {avail_txt}  {lat_txt}  {qual_txt}")
         for metric, v in suite["verdicts"].items():
             if v["ranking"]:
                 order = " > ".join(labels.get(t, t) for t in v["ranking"])
-                print(f"  {metric}: ranking {order}")
+                _out(f"  {metric}: ranking {order}")
             else:
-                print(f"  {metric}: no ranking supported by the data")
+                _out(f"  {metric}: no ranking supported by the data")
     mg = report["metagraph"]
     if mg["subnets"]:
-        print(f"\n== metagraph ({mg['network']})")
+        _out(f"\n== metagraph ({mg['network']})")
         for s in mg["subnets"]:
-            print(
+            _out(
                 f"  SN{s['netuid']:<4} {s['name'][:24]:24s} validators {s['validators']:3d}  "
                 f"miners {s['miners']:3d} (earning {s['miners_earning']:3d})"
             )
     for f in mg["failures"]:
-        print(f"  SN{f['netuid']}: could not read ({f['error']})")
+        _out(f"  SN{f['netuid']}: could not read ({f['error']})")
 
 
 async def _run_suites(
@@ -122,7 +137,8 @@ async def _run_suites(
     replay_dir: Path | None,
     only: Sequence[str],
     say: Any,
-) -> list[SuiteResult]:
+) -> tuple[list[SuiteResult], int]:
+    """Run the selected suites; also return how many recorded exchanges went unused."""
     suites = [s for s in cfg.suites if not only or s.name in only]
     unknown = set(only) - {s.name for s in cfg.suites}
     if unknown:
@@ -143,7 +159,17 @@ async def _run_suites(
         for suite in suites:
             say(f"suite {suite.name}: {len(suite.targets)} targets")
             results.append(await run_suite(suite, cfg.run, http, progress=say))
-        return results
+            if results[-1].interrupted:
+                break
+        return results, replayer.remaining if replayer is not None else 0
+
+
+def _without_network_secret(
+    failures: Sequence[MetagraphFailure], network: str
+) -> list[MetagraphFailure]:
+    """Second line of defence: no failure text may carry the raw network URL."""
+    shown = display_network(network)
+    return [MetagraphFailure(f.netuid, f.error.replace(network, shown)) for f in failures]
 
 
 def _metagraph_netuids(cfg: BenchConfig, suites: Sequence[SuiteResult]) -> list[int]:
@@ -180,26 +206,47 @@ def cmd_run(args: argparse.Namespace) -> int:
     notes: list[str] = []
     suites: list[SuiteResult] = []
     if cfg.mode == "bench" and cfg.suites:
-        suites = asyncio.run(
+        suites, unused = asyncio.run(
             _run_suites(
                 cfg, record_dir=args.record, replay_dir=args.replay, only=args.suite, say=say
             )
         )
+        if unused:
+            notes.append(
+                f"{unused} recorded exchange(s) were not used: the replayed run did "
+                "not make every request of the recorded run."
+            )
+    interrupted = any(s.interrupted for s in suites)
+    if interrupted:
+        notes.append(
+            f"Interrupted during suite {suites[-1].name!r}: results are partial "
+            "(completed rounds only pair up); later suites and the metagraph were skipped."
+        )
     summaries: list[MetagraphSummary] = []
     failures: list[MetagraphFailure] = []
-    if cfg.metagraph.enabled and not args.no_metagraph:
+    if cfg.metagraph.enabled and not args.no_metagraph and not interrupted:
         if args.replay:
             notes.append("Metagraph section omitted: chain reads are not part of a recording.")
         else:
             netuids = _metagraph_netuids(cfg, suites)
-            say(f"metagraph: reading {len(netuids)} subnet(s) from {cfg.metagraph.network}")
-            summaries, failures = fetch_summaries(netuids, cfg.metagraph.network, progress=say)
+            say(
+                f"metagraph: reading {len(netuids)} subnet(s) from "
+                f"{display_network(cfg.metagraph.network)}"
+            )
+            try:
+                summaries, failures = fetch_summaries(netuids, cfg.metagraph.network, progress=say)
+                failures = _without_network_secret(failures, cfg.metagraph.network)
+            except KeyboardInterrupt:
+                # The suites are complete; keep them rather than lose the run.
+                interrupted = True
+                notes.append("Interrupted while reading metagraphs: that section is omitted.")
     if cfg.mode == "metagraph-only":
         notes.append("Metagraph-only mode: no subnet service was called.")
     settings = AnalysisSettings(
         alpha=cfg.run.alpha,
         confidence=cfg.run.confidence,
         min_pairs=cfg.run.min_pairs,
+        min_tasks=cfg.run.min_tasks,
         min_latency_effect_s=cfg.run.min_latency_effect_ms / 1000.0,
         bootstrap_resamples=cfg.run.bootstrap_resamples,
         seed=cfg.run.seed,
@@ -208,7 +255,9 @@ def cmd_run(args: argparse.Namespace) -> int:
     report = build_report(
         suites=suites,
         settings=settings,
-        metagraph_network=cfg.metagraph.network if summaries or failures else None,
+        metagraph_network=(
+            display_network(cfg.metagraph.network) if summaries or failures else None
+        ),
         metagraph=summaries,
         metagraph_failures=failures,
         data_source=source,
@@ -220,6 +269,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     if not args.quiet:
         _print_summary(report)
     print(f"\nwrote {_relative(json_path)} and {_relative(html_path)}")
+    if interrupted:
+        return 130
     # Non-zero when nothing usable was measured (every attempt failed, or no
     # metagraph could be read), so scripts and CI notice a dead run.
     answered = any(o.available for s in suites for o in s.observations)
@@ -230,14 +281,20 @@ def cmd_metagraph(args: argparse.Namespace) -> int:
     say = _say(args.quiet)
     started = datetime.now(UTC)
     summaries, failures = fetch_summaries(sorted(set(args.netuids)), args.network, progress=say)
+    failures = _without_network_secret(failures, args.network)
     report = build_report(
         suites=[],
         settings=AnalysisSettings(),
-        metagraph_network=args.network,
+        metagraph_network=display_network(args.network),
         metagraph=summaries,
         metagraph_failures=failures,
         data_source="live",
-        config={"metagraph": {"network": args.network, "netuids": sorted(set(args.netuids))}},
+        config={
+            "metagraph": {
+                "network": display_network(args.network),
+                "netuids": sorted(set(args.netuids)),
+            }
+        },
         started_at=started,
         notes=["Metagraph-only mode: no subnet service was called."],
     )
@@ -264,7 +321,13 @@ def cmd_render(args: argparse.Namespace) -> int:
     if not isinstance(report, dict) or report.get("schema") != "subnetbench.report/1":
         raise ConfigError(f"{args.report}: not a subnetbench report")
     out = Path(args.out) if args.out else Path(args.report).with_suffix(".html")
-    out.write_text(render_html(report), encoding="utf-8")
+    try:
+        html = render_html(report)
+    except (KeyError, TypeError, ValueError, AttributeError, IndexError) as exc:
+        raise ConfigError(
+            f"{args.report}: malformed report ({type(exc).__name__}: {exc})"[:300]
+        ) from exc
+    out.write_text(html, encoding="utf-8")
     print(f"wrote {_relative(out)}")
     return 0
 
