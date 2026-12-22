@@ -37,7 +37,7 @@ def _git_commit() -> str | None:
         )
     except (OSError, subprocess.SubprocessError):
         return None
-    lines = out.stdout.split()
+    lines = out.stdout.splitlines()
     if len(lines) != 2:
         return None
     top, commit = Path(lines[0]), lines[1]

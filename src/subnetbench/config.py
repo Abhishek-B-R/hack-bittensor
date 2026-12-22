@@ -6,6 +6,7 @@ import os
 import tomllib
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
@@ -70,7 +71,16 @@ class MetagraphConfig(_Strict):
     @field_validator("network")
     @classmethod
     def _valid_network(cls, v: str) -> str:
-        if v in KNOWN_NETWORKS or v.startswith(("ws://", "wss://")):
+        if v in KNOWN_NETWORKS:
+            return v
+        if v.startswith(("ws://", "wss://")):
+            try:
+                parts = urlsplit(v)
+                _ = parts.port  # raises for a non-numeric or out-of-range port
+            except ValueError as exc:
+                raise ValueError(f"invalid network URL: {exc}") from exc
+            if not parts.hostname:
+                raise ValueError("network URL has no host")
             return v
         raise ValueError(
             f"unknown network {v!r}: use one of {', '.join(KNOWN_NETWORKS)} or a ws(s):// URL"
