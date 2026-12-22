@@ -236,14 +236,13 @@ async def run_suite(
         raise _replay_error(suite.name, adapter.target_id, exc) from exc
 
     async def prepare(adapter: Adapter) -> None:
-        recorded_skip = (
-            http.replayer.skip_reason(scope_of(adapter)) if http.replayer is not None else None
-        )
-        if recorded_skip is not None:
-            # Skipped when recorded (for example no credentials): stays skipped.
-            infos[adapter.target_id] = _target_info(adapter, "skipped", recorded_skip)
-            say(f"  skip {adapter.target_id}: {recorded_skip}")
-            return
+        # When replaying, preparation still runs, so the requests it made when
+        # recorded are consumed and the facts it gathered (prices) come back.
+        # A target skipped when recorded stays skipped with the recorded reason,
+        # even where replay cannot reproduce the cause (missing credentials).
+        replayer = http.replayer
+        recorded_skip = replayer.skip_reason(scope_of(adapter)) if replayer else None
+        reason: str | None = None
         try:
             with http_scope(scope_of(adapter)):
                 await adapter.prepare(taskset.kind)
@@ -252,7 +251,8 @@ async def run_suite(
         except AdapterError as exc:
             reason = f"preparation failed: {exc.message}"
         except ReplayMismatch as exc:
-            check_unrecorded(adapter, exc, first=True)
+            if recorded_skip is None:
+                check_unrecorded(adapter, exc, first=True)
             reason = _NOT_RECORDED
         except ConfigError:
             raise
@@ -264,7 +264,11 @@ async def run_suite(
         except Exception as exc:  # client-side failure, e.g. a wallet that will not load
             log.warning("preparing %s failed", adapter.target_id, exc_info=True)
             reason = f"preparation failed: {type(exc).__name__}: {exc}"[:300]
-        else:
+        if recorded_skip is not None:
+            reason = recorded_skip
+            assert replayer is not None
+            replayer.discard(scope_of(adapter))
+        if reason is None:
             adapters.append(adapter)
             infos[adapter.target_id] = _target_info(adapter, "ran")
             return
@@ -284,9 +288,19 @@ async def run_suite(
             message = http.scrub(str(exc))
             log.warning("target %s taken out of the run: %s", adapter.target_id, message)
             broken[adapter.target_id] = message
+            if http.recorder is not None:
+                http.recorder.dropped(scope_of(adapter), message)
             say(f"  drop {adapter.target_id}: client-side error: {message}")
             return None
         except ReplayMismatch as exc:
+            dropped = http.replayer.drop_reason(scope_of(adapter)) if http.replayer else None
+            if dropped is not None:
+                # Dropped at this point when recorded (a client-side error
+                # that replay cannot reproduce, such as a wallet that could
+                # not sign): drop it here too.
+                broken[adapter.target_id] = dropped
+                say(f"  drop {adapter.target_id}: client-side error: {dropped}")
+                return None
             check_unrecorded(adapter, exc, first)
             not_recorded.add(adapter.target_id)
             broken[adapter.target_id] = _NOT_RECORDED
