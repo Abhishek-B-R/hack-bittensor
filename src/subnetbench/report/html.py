@@ -10,6 +10,8 @@ from collections.abc import Iterable, Mapping
 from html import escape
 from typing import Any
 
+from ..analysis import format_p
+
 _CSS = """
 :root { --fg:#1d232b; --muted:#5b6673; --line:#d9dee4; --bg:#ffffff; --soft:#f4f6f8;
         --good:#1a7f37; --warn:#9a6700; --bad:#cf222e; --accent:#0b5cad; }
@@ -117,7 +119,7 @@ def _pairwise(verdicts: Mapping[str, Any], targets: Mapping[str, Any]) -> str:
         for c in v.get("comparisons", []):
             eff = c.get("effect_a_minus_b")
             if eff and metric == "latency":
-                effect = _ci(eff, lambda x: f"{x * 1000:+.0f} ms")
+                effect = _ci(eff, lambda x: f"{round(x * 1000) + 0:+d} ms")
             elif eff:
                 effect = _ci(eff, lambda x: f"{x:+.3f}")
             else:
@@ -129,8 +131,8 @@ def _pairwise(verdicts: Mapping[str, Any], targets: Mapping[str, Any]) -> str:
                     _label(targets, c["b"]),
                     _e(c["n_items"]),
                     _e(c["test"] or "not tested"),
-                    _num(c["p_value"]),
-                    _num(c["p_adjusted"]),
+                    _e(format_p(c["p_value"])),
+                    _e(format_p(c["p_adjusted"])),
                     effect,
                     _label(targets, c["better"]) if c["better"] else "",
                 ]
@@ -376,6 +378,11 @@ def _methods(meta: Mapping[str, Any]) -> str:
         "considered separated. There is no composite score.</li>"
         f"<li>Confidence {a['confidence']:.0%}, {a['bootstrap_resamples']} bootstrap "
         f"resamples, seed {a['seed']}.</li>"
+        "<li>Significance comes from the rank test; the effect size shown is the median "
+        "(latency) or mean (other metrics) of paired differences with a bootstrap interval. "
+        "For very small effects that interval can include zero while the rank test is "
+        "significant. Statistical significance is not practical significance: judge the "
+        "effect size.</li>"
         "<li>Latency is measured from one vantage point and includes its network path; it "
         "says nothing about other locations.</li></ul>"
     )

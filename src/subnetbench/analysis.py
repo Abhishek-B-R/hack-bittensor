@@ -228,6 +228,17 @@ def _effect(
     return _bootstrap(diffs, median if metric is Metric.LATENCY else mean, settings)
 
 
+def format_p(p: float | None) -> str:
+    if p is None:
+        return "n/a"
+    return "< 1e-12" if p < 1e-12 else f"{p:.3g}"
+
+
+def _ms(seconds: float) -> str:
+    value = round(seconds * 1000)
+    return f"{value + 0:d}"  # + 0 turns -0 into 0
+
+
 def _describe(metric: Metric, comparison: Comparison) -> str:
     assert comparison.better is not None and comparison.effect is not None
     winner = comparison.better
@@ -236,17 +247,17 @@ def _describe(metric: Metric, comparison: Comparison) -> str:
     eff = comparison.effect
     lo, hi = sorted((sign * eff.low, sign * eff.high))
     est = sign * eff.estimate
-    p = comparison.p_adjusted
+    p = format_p(comparison.p_adjusted)
     if metric is Metric.LATENCY:
         return (
             f"{winner} is faster than {loser}: median paired difference "
-            f"{-est * 1000:.0f} ms (95% CI {-hi * 1000:.0f} to {-lo * 1000:.0f} ms), "
-            f"Holm p = {p:.3g}, n = {comparison.n_items}"
+            f"{_ms(-est)} ms (95% CI {_ms(-hi)} to {_ms(-lo)} ms), "
+            f"Holm p = {p}, n = {comparison.n_items}"
         )
     noun = "available" if metric is Metric.AVAILABILITY else "accurate"
     return (
         f"{winner} is more {noun} than {loser}: difference {est:+.3f} "
-        f"(95% CI {lo:+.3f} to {hi:+.3f}), Holm p = {p:.3g}, n = {comparison.n_items}"
+        f"(95% CI {lo:+.3f} to {hi:+.3f}), Holm p = {p}, n = {comparison.n_items}"
     )
 
 
@@ -300,7 +311,7 @@ def compare(
             )
         elif c.better != first:
             problems.append(
-                f"{first} vs {second}: not significant (Holm p = {c.p_adjusted:.3g}, "
+                f"{first} vs {second}: not significant (Holm p = {format_p(c.p_adjusted)}, "
                 f"n = {c.n_items})"
             )
     if problems:
