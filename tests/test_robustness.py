@@ -1,0 +1,317 @@
+"""Hostile and broken inputs: services, recordings, chain data and reports."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import gzip
+import json
+import math
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+from subnetbench.adapters import build_adapter
+from subnetbench.adapters._catalog import as_float
+from subnetbench.adapters._openai import OpenAIChatAdapter
+from subnetbench.analysis import AnalysisSettings, Metric, analyse
+from subnetbench.cli import _plain, main
+from subnetbench.config import ConfigError, RunSettings, SuiteConfig, TargetConfig
+from subnetbench.http import HostPacer, Http, Recorder, Replayer
+from subnetbench.metagraph import display_network, summarise
+from subnetbench.report import finite_json
+from subnetbench.results import ErrorKind, Observation
+from subnetbench.runner import SuiteResult, run_suite
+from subnetbench.tasks import Expectation, score, score_consensus
+
+from .test_chat_adapters import ENGY_CATALOG, TASK
+from .test_metagraph import _Balance, _Metagraph, _Neuron
+
+CHAIN = (
+    'name = "t"\nkind = "jsonrpc"\n[[task]]\nid = "c"\nrequest = { method = "system_chain" }\n'
+    'expect = { kind = "equals", value = "Bittensor" }\n'
+)
+
+
+def _suite(tmp_path: Path, *nodes: str, repeats: int = 1) -> SuiteConfig:
+    tasks = tmp_path / "tasks.toml"
+    tasks.write_text(CHAIN)
+    targets = [TargetConfig(adapter="opentensor_public", options={"node": n}) for n in nodes]
+    return SuiteConfig(name="s", tasks=tasks, repeats=repeats, targets=targets)
+
+
+def _run(
+    suite: SuiteConfig,
+    handler: Any,
+    *,
+    recorder: Recorder | None = None,
+    replayer: Replayer | None = None,
+    max_bytes: int = 1 << 20,
+) -> SuiteResult:
+    settings = RunSettings(warmup=0, host_min_interval_s=0)
+
+    async def go() -> SuiteResult:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            http = Http(
+                client,
+                HostPacer(0, enabled=False),
+                recorder=recorder,
+                replayer=replayer,
+                timeout_s=5,
+                max_response_bytes=max_bytes,
+            )
+            return await run_suite(suite, settings, http)
+
+    return asyncio.run(go())
+
+
+def _one(result: SuiteResult) -> Observation:
+    assert len(result.observations) == 1
+    return result.observations[0]
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(200, text='{"jsonrpc":"2.0","id":1,"result":NaN}'),
+        httpx.Response(200, text="[" * 2000 + "]" * 2000),
+        httpx.Response(302, json={"jsonrpc": "2.0", "id": 1, "result": "Bittensor"}),
+        httpx.Response(200, content=b"x" * (2 << 20)),
+    ],
+    ids=["nan", "deep", "redirect", "too-large"],
+)
+def test_bad_responses_are_invalid_not_answers(tmp_path: Path, response: httpx.Response) -> None:
+    obs = _one(_run(_suite(tmp_path, "lite"), lambda r: response))
+    assert not obs.available
+    assert obs.error_kind is ErrorKind.INVALID_RESPONSE
+
+
+def test_gzip_bomb_is_cut_off_by_decoded_size(tmp_path: Path) -> None:
+    bomb = gzip.compress(b"0" * (20 << 20))  # 20 MB decoded, ~20 KB on the wire
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=bomb, headers={"content-encoding": "gzip"})
+
+    obs = _one(_run(_suite(tmp_path, "lite"), handler))
+    assert obs.error_kind is ErrorKind.INVALID_RESPONSE
+    assert "larger than" in (obs.error or "")
+
+
+def test_too_large_replays_as_too_large(tmp_path: Path) -> None:
+    suite = _suite(tmp_path, "lite")
+    rec = tmp_path / "rec"
+    _run(suite, lambda r: httpx.Response(200, content=b"x" * (2 << 20)), recorder=Recorder(rec))
+    obs = _one(_run(suite, lambda r: httpx.Response(500), replayer=Replayer(rec)))
+    assert obs.error_kind is ErrorKind.INVALID_RESPONSE
+
+
+def test_echoed_api_key_is_redacted_everywhere(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = "sk-engy-SECRET123"
+    monkeypatch.setenv("ENGY_API_KEY", key)
+    rec = tmp_path / "rec"
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.method == "GET":
+            return httpx.Response(200, json=ENGY_CATALOG)
+        return httpx.Response(401, text=f"bad key: {req.headers['authorization']}")
+
+    async def go() -> str:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            http = Http(client, HostPacer(0, enabled=False), recorder=Recorder(rec))
+            adapter = build_adapter("sn53_engy", {"model": "m-1"}, http)
+            await adapter.prepare("chat")
+            try:
+                await adapter.run("chat", TASK)
+            except Exception as exc:  # AdapterError
+                return str(exc)
+            raise AssertionError("expected an HTTP 401 error")
+
+    message = asyncio.run(go())
+    assert key not in message
+    assert "<redacted>" in message
+    recording = (rec / "recording.jsonl").read_bytes()
+    assert b"SECRET123" not in recording
+
+    for line in recording.splitlines():
+        entry = json.loads(line)
+        assert b"SECRET123" not in base64.b64decode(entry.get("body_b64", ""))
+
+
+def test_replay_past_the_recording_is_an_error_not_an_outage(tmp_path: Path) -> None:
+    rec = tmp_path / "rec"
+    _run(
+        _suite(tmp_path, "lite", repeats=2),
+        lambda r: httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": "Bittensor"}),
+        recorder=Recorder(rec),
+    )
+    with pytest.raises(ConfigError, match="does not match"):
+        _run(
+            _suite(tmp_path, "lite", repeats=3),
+            lambda r: httpx.Response(500),
+            replayer=Replayer(rec),
+        )
+
+
+def test_target_missing_from_recording_is_skipped(tmp_path: Path) -> None:
+    rec = tmp_path / "rec"
+    ok = httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": "Bittensor"})
+    _run(_suite(tmp_path, "lite"), lambda r: ok, recorder=Recorder(rec))
+    res = _run(_suite(tmp_path, "lite", "archive"), lambda r: ok, replayer=Replayer(rec))
+    status = {t.target_id: (t.status, t.skip_reason) for t in res.targets}
+    assert status["opentensor-public.archive"][0] == "skipped"
+    assert "not in the recording" in (status["opentensor-public.archive"][1] or "")
+    assert {o.target_id for o in res.observations} == {"opentensor-public.lite"}
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "[1]",
+        '{"key": "k", "method": "GET", "url": "u", "elapsed_s": -1, "status": 200, "body": ""}',
+        '{"key": "k", "method": "GET", "url": "u", "elapsed_s": NaN, "status": 200, "body": ""}',
+        '{"key": "k", "method": "GET", "url": "u", "elapsed_s": 1, "status": "200", "body": ""}',
+        '{"key": "k", "method": "GET", "url": "u", "elapsed_s": 1, "status": 200, '
+        '"body_b64": "@@"}',
+        '{"method": "GET", "url": "u", "elapsed_s": 1, "status": 200, "body": ""}',
+    ],
+    ids=["not-object", "negative", "nan", "status-str", "bad-b64", "no-key"],
+)
+def test_corrupt_recordings_are_rejected(tmp_path: Path, line: str) -> None:
+    (tmp_path / "recording.jsonl").write_text(line + "\n")
+    with pytest.raises(ValueError):
+        Replayer(tmp_path)
+
+
+def test_booleans_are_not_numbers_when_scoring() -> None:
+    equals = Expectation(kind="equals", value=1, field="x")
+    assert score(equals, {"x": True}) == 0.0
+    assert score(equals, {"x": 1.0}) == 1.0
+    consensus = Expectation(kind="consensus", field="x")
+    scores = score_consensus(consensus, {"a": {"x": 1}, "b": {"x": True}, "c": {"x": 2}})
+    assert scores == {"a": None, "b": None, "c": None}
+
+
+@pytest.mark.parametrize("value", [10**400, -1, "1e400", float("inf"), "nan", True, 1e300])
+def test_prices_must_be_finite_sane_numbers(value: Any) -> None:
+    assert as_float(value) is None
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [
+        {"prompt_tokens": -5, "completion_tokens": 1},
+        {"prompt_tokens": True, "completion_tokens": 1},
+        {"prompt_tokens": 10**400, "completion_tokens": 1},
+        {"prompt_tokens": 1.5, "completion_tokens": 1},
+    ],
+)
+def test_implausible_usage_gives_unknown_cost(usage: dict[str, Any]) -> None:
+    async def go() -> float | None:
+        async with httpx.AsyncClient() as client:
+            adapter = build_adapter("sn53_engy", {"model": "m-1"}, Http(client, HostPacer(0)))
+            assert isinstance(adapter, OpenAIChatAdapter)
+            adapter.summarise(ENGY_CATALOG)
+            return adapter._cost(usage)
+
+    assert asyncio.run(go()) is None
+
+
+def test_partial_cost_gives_no_total() -> None:
+    def obs(i: int, cost: float | None) -> Observation:
+        return Observation("a", f"t{i}", 0, True, 0.1, None, 1.0, cost)
+
+    summaries, _ = analyse(
+        {"a": [obs(0, 1.0), obs(1, None), obs(2, 3.0)]},
+        AnalysisSettings(bootstrap_resamples=100),
+    )
+    s = summaries["a"]
+    assert s.cost_usd_total is None
+    assert s.cost_usd_per_attempt == pytest.approx(2.0)
+    assert s.cost_known_attempts == 2
+
+
+def test_quality_counts_tasks_not_rounds() -> None:
+    """One task failing in every round is a single discordant task, not 12."""
+
+    def obs(target: str, task: int, repeat: int, ok: bool) -> Observation:
+        return Observation(target, f"t{task}", repeat, True, 0.1, None, float(ok), 0.0)
+
+    good = [obs("good", t, r, True) for t in range(8) for r in range(12)]
+    bad = [obs("bad", t, r, t != 0) for t in range(8) for r in range(12)]
+    _, verdicts = analyse({"good": good, "bad": bad}, AnalysisSettings(bootstrap_resamples=200))
+    quality = verdicts[Metric.QUALITY]
+    assert quality.comparisons[0].n_items == 8
+    assert quality.comparisons[0].status == "not_significant"
+    assert quality.ranking is None
+
+
+def test_non_finite_chain_values_do_not_poison_the_summary() -> None:
+    inf = float("inf")
+    neurons = [
+        _Neuron(False, True, inf, 0.0, _Balance(1), _Balance(0)),
+        _Neuron(False, True, 0.5, 0.0, _Balance(1), _Balance(0)),
+    ]
+    s = summarise(_Metagraph(price=float("nan"), neurons=neurons))
+    assert s.price_tao_per_alpha is None
+    values = [v for v in vars(s).values() if isinstance(v, float)]
+    assert all(math.isfinite(v) for v in values)
+
+
+def test_report_json_is_always_strict() -> None:
+    data = {"a": [1.0, float("nan"), {"b": float("inf")}], "c": "x"}
+    assert finite_json(data) == {"a": [1.0, None, {"b": None}], "c": "x"}
+
+
+def test_network_url_credentials_are_hidden() -> None:
+    assert display_network("finney") == "finney"
+    shown = display_network("wss://user:pw@rpc.example.io:443/ws?authorization=bm_SECRET#x")
+    assert shown == "wss://rpc.example.io:443/ws"
+
+
+def test_terminal_output_drops_control_characters() -> None:
+    assert _plain("\x1b]0;pwned\x07\x1b[2JFAKE\nline\u202e") == "]0;pwned[2JFAKE\nline"
+
+
+def test_render_reports_malformed_report(tmp_path: Path) -> None:
+    path = tmp_path / "r.json"
+    path.write_text(json.dumps({"schema": "subnetbench.report/1"}))
+    assert main(["render", str(path)]) == 2
+
+
+def test_ctrl_c_writes_a_partial_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+    import signal
+
+    from subnetbench import cli
+
+    calls = {"n": 0}
+
+    async def handler(req: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(0)  # a real request yields to the event loop
+        calls["n"] += 1
+        if calls["n"] == 5:
+            os.kill(os.getpid(), signal.SIGINT)
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": "Bittensor"})
+
+    def client(*, timeout_s: float, user_agent: str) -> httpx.AsyncClient:
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr(cli, "build_client", client)
+    suite = _suite(tmp_path, "lite", "archive", repeats=6)
+    cfg = tmp_path / "c.toml"
+    cfg.write_text(
+        'output_dir = "out"\n[run]\nwarmup = 0\nhost_min_interval_s = 0\n'
+        f'[[suite]]\nname = "s"\ntasks = "{suite.tasks.as_posix()}"\nrepeats = 6\n'
+        'targets = [{ adapter = "opentensor_public", options = { node = "lite" } },'
+        ' { adapter = "opentensor_public", options = { node = "archive" } }]\n'
+        "[metagraph]\nenabled = false\n"
+    )
+    assert main(["run", "-c", str(cfg), "-q"]) == 130
+    report = json.loads((tmp_path / "out" / "report.json").read_text())
+    assert any("Interrupted" in n for n in report["meta"]["notes"])
+    attempts = sum(s["attempts"] for s in report["suites"][0]["summaries"].values())
+    assert 0 < attempts < 12
