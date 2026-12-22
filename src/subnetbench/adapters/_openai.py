@@ -58,7 +58,7 @@ class OpenAIChatAdapter(CatalogAdapter):
     #: Environment variable holding a Bearer API key, or None if only btauth works.
     api_key_env: ClassVar[str | None] = None
 
-    _auth_mode: Literal["bearer", "btauth"] | None = None
+    _auth_mode: Literal["bearer", "btauth", "replay"] | None = None
     _wallet: Any = None
     _receiver: str | None = None
     _catalog_ids: frozenset[str] = frozenset()
@@ -108,13 +108,26 @@ class OpenAIChatAdapter(CatalogAdapter):
             raise ConfigError(f"{self.name}: the chat suite needs options.model")
         auth = self.chat_options.auth
         key_present = bool(self.api_key_env and os.environ.get(self.api_key_env))
-        if auth in ("auto", "bearer") and key_present:
+        if self.http.replayer is not None:
+            # Recordings hold no headers, so replay needs no credentials.
+            self._auth_mode = "replay"
+        elif auth in ("auto", "bearer") and key_present:
             self._auth_mode = "bearer"
         elif auth in ("auto", "btauth") and _btauth.wallet_configured():
             self._auth_mode = "btauth"
-            self._wallet = _btauth.load_wallet()
             doc, _ = await self.http.get_json(self.services_document_url)
-            self._receiver = _btauth.publisher_hotkey(doc)
+            try:
+                self._receiver = _btauth.publisher_hotkey(doc)
+            except ValueError as exc:
+                raise SkipTarget(f"{self.service} services document: {exc}") from exc
+            try:
+                self._wallet = _btauth.load_wallet()
+                _btauth.check_wallet(self._wallet, self._receiver)
+            except Exception as exc:  # the SDK raises several types for bad wallets
+                raise MissingCredentials(
+                    f"wallet {os.environ.get(_btauth.WALLET_NAME_ENV)!r} cannot sign: "
+                    f"{type(exc).__name__}: {exc}"[:300]
+                ) from exc
         else:
             how = []
             if self.api_key_env and auth != "btauth":
@@ -133,6 +146,8 @@ class OpenAIChatAdapter(CatalogAdapter):
             raise SkipTarget(f"model {model!r} is not in the {self.service} catalog")
 
     def _headers(self, body: bytes) -> dict[str, str]:
+        if self._auth_mode == "replay":
+            return {}
         if self._auth_mode == "bearer":
             assert self.api_key_env is not None
             return {"authorization": f"Bearer {os.environ[self.api_key_env]}"}

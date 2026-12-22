@@ -25,8 +25,14 @@ from .tasks import MISSING, SuiteKind, Task, TaskSet, load_taskset, score, score
 
 log = logging.getLogger(__name__)
 
-# Grace period on top of the HTTP timeout before an attempt is abandoned.
+# Backstop on top of the per-request HTTP timeout (which is enforced in
+# Http after pacing). Only a misbehaving adapter should ever reach it.
 _GUARD_S = 5.0
+
+
+class TargetBroken(Exception):
+    """An adapter failed on the client side; the target is taken out of the run."""
+
 
 Progress = Callable[[str], None]
 
@@ -64,49 +70,60 @@ def _target_info(adapter: Adapter, status: str, reason: str | None = None) -> Ta
     )
 
 
+def _failed(
+    adapter: Adapter, task: Task, repeat: int, kind: ErrorKind, message: str,
+    latency_s: float | None = None,
+) -> Observation:  # fmt: skip
+    # A documented error answer (e.g. a JSON-RPC error, or an answer without the
+    # checked field) means the service is up but gave no correct result:
+    # available, quality zero. Anything else is unavailable.
+    answered = kind in ANSWERED_ERROR_KINDS
+    return Observation(
+        target_id=adapter.target_id,
+        task_id=task.id,
+        repeat=repeat,
+        available=answered,
+        latency_s=latency_s if answered else None,
+        value=None,
+        score=0.0 if answered else None,
+        cost_usd=0.0 if answered else None,
+        error_kind=kind,
+        error=message,
+    )
+
+
 async def _attempt(
-    adapter: Adapter, kind: SuiteKind, task: Task, repeat: int, timeout_s: float
+    adapter: Adapter, kind: SuiteKind, task: Task, repeat: int, guard_s: float
 ) -> Observation:
+    """One attempt. Raises :class:`TargetBroken` for client-side failures."""
     try:
-        out = await asyncio.wait_for(adapter.run(kind, task), timeout_s + _GUARD_S)
+        out = await asyncio.wait_for(adapter.run(kind, task), guard_s)
     except AdapterError as exc:
-        # A documented error answer (e.g. JSON-RPC error) means the service is
-        # up but gave no correct result: available, quality zero.
-        answered = exc.kind in ANSWERED_ERROR_KINDS
-        return Observation(
-            target_id=adapter.target_id,
-            task_id=task.id,
-            repeat=repeat,
-            available=answered,
-            latency_s=exc.latency_s if answered else None,
-            value=None,
-            score=0.0 if answered else None,
-            cost_usd=0.0 if answered else None,
-            error_kind=exc.kind,
-            error=exc.message,
-        )
+        return _failed(adapter, task, repeat, exc.kind, exc.message, exc.latency_s)
     except TimeoutError:
-        return Observation(
-            target_id=adapter.target_id,
-            task_id=task.id,
-            repeat=repeat,
-            available=False,
-            latency_s=None,
-            value=None,
-            score=None,
-            cost_usd=None,
-            error_kind=ErrorKind.TIMEOUT,
-            error=f"no answer within {timeout_s + _GUARD_S:.0f} s",
+        return _failed(
+            adapter, task, repeat, ErrorKind.TIMEOUT, f"no answer within {guard_s:.0f} s"
         )
+    except ConfigError:
+        raise
+    except Exception as exc:
+        # Not the service's fault (for example a wallet that cannot sign or an
+        # adapter bug): never count it against the service.
+        raise TargetBroken(f"{type(exc).__name__}: {exc}"[:300]) from exc
     # Keep only the part of the output the expectation looks at.
     value = select(out.value, task.expect.field)
+    if value is MISSING:
+        return _failed(
+            adapter, task, repeat, ErrorKind.MISSING_FIELD,
+            f"answer has no field {task.expect.field!r}", out.latency_s,
+        )  # fmt: skip
     return Observation(
         target_id=adapter.target_id,
         task_id=task.id,
         repeat=repeat,
         available=True,
         latency_s=out.latency_s,
-        value=None if value is MISSING else value,
+        value=value,
         score=None,  # filled in by _score_all
         cost_usd=out.cost_usd,
     )
@@ -116,13 +133,16 @@ def _score_all(taskset: TaskSet, observations: list[Observation]) -> list[Observ
     """Fill in quality scores; consensus tasks are scored per item across targets.
 
     Stored values are already field-selected, so expectations are applied
-    without their ``field``.
+    without their ``field``. For consensus, targets that answered without the
+    field count in the denominator but cannot vote.
     """
     expects = {t.id: t.expect.model_copy(update={"field": None}) for t in taskset.tasks}
     answered: dict[tuple[str, int], dict[str, Any]] = {}
     for o in observations:
         if o.available and o.error_kind is None:
             answered.setdefault(o.item, {})[o.target_id] = o.value
+        elif o.error_kind is ErrorKind.MISSING_FIELD:
+            answered.setdefault(o.item, {})[o.target_id] = MISSING
     consensus = {
         item: score_consensus(expects[item[0]], outputs)
         for item, outputs in answered.items()
@@ -142,6 +162,32 @@ def _score_all(taskset: TaskSet, observations: list[Observation]) -> list[Observ
     return result
 
 
+def _build_targets(suite: SuiteConfig, taskset: TaskSet, http: Http) -> list[Adapter]:
+    adapters: list[Adapter] = []
+    seen: set[str] = set()
+    for target in suite.targets:
+        adapter = build_adapter(target.adapter, target.options, http)
+        if taskset.kind not in adapter.kinds:
+            raise ConfigError(
+                f"suite {suite.name!r}: adapter {adapter.name!r} cannot run "
+                f"{taskset.kind!r} tasks (supports {', '.join(sorted(adapter.kinds))})"
+            )
+        if adapter.target_id in seen:
+            raise ConfigError(f"suite {suite.name!r}: duplicate target {adapter.target_id!r}")
+        seen.add(adapter.target_id)
+        adapters.append(adapter)
+    return adapters
+
+
+def validate_suites(suites: list[SuiteConfig], http: Http) -> None:
+    """Check task files, adapter names, options and kinds before any traffic.
+
+    Raises :class:`ConfigError`. Building adapters does no I/O.
+    """
+    for suite in suites:
+        _build_targets(suite, load_taskset(suite.tasks), http)
+
+
 async def run_suite(
     suite: SuiteConfig,
     settings: RunSettings,
@@ -151,37 +197,47 @@ async def run_suite(
     taskset = load_taskset(suite.tasks)
     repeats = suite.repeats or settings.repeats
     say = progress or (lambda _msg: None)
+    # Backstop per attempt: the HTTP timeout (enforced after pacing) plus the
+    # longest pacing wait plus slack. Adapters make one request per attempt.
+    guard_s = settings.timeout_s + settings.host_min_interval_s + _GUARD_S
 
     adapters: list[Adapter] = []
     infos: dict[str, TargetInfo] = {}
-    for target in suite.targets:
-        adapter = build_adapter(target.adapter, target.options, http)
-        if taskset.kind not in adapter.kinds:
-            raise ConfigError(
-                f"suite {suite.name!r}: adapter {adapter.name!r} cannot run "
-                f"{taskset.kind!r} tasks (supports {', '.join(sorted(adapter.kinds))})"
-            )
-        if adapter.target_id in infos:
-            raise ConfigError(f"suite {suite.name!r}: duplicate target {adapter.target_id!r}")
+    for adapter in _build_targets(suite, taskset, http):
         try:
             await adapter.prepare(taskset.kind)
         except SkipTarget as exc:
-            infos[adapter.target_id] = _target_info(adapter, "skipped", str(exc))
-            say(f"  skip {adapter.target_id}: {exc}")
-            continue
+            reason = str(exc)
         except AdapterError as exc:
-            infos[adapter.target_id] = _target_info(
-                adapter, "skipped", f"preparation failed: {exc.message}"
-            )
-            say(f"  skip {adapter.target_id}: preparation failed: {exc.message}")
+            reason = f"preparation failed: {exc.message}"
+        except ConfigError:
+            raise
+        except Exception as exc:  # client-side failure, e.g. a wallet that will not load
+            log.warning("preparing %s failed", adapter.target_id, exc_info=True)
+            reason = f"preparation failed: {type(exc).__name__}: {exc}"[:300]
+        else:
+            adapters.append(adapter)
+            infos[adapter.target_id] = _target_info(adapter, "ran")
             continue
-        adapters.append(adapter)
-        infos[adapter.target_id] = _target_info(adapter, "ran")
+        infos[adapter.target_id] = _target_info(adapter, "skipped", reason)
+        say(f"  skip {adapter.target_id}: {reason}")
+
+    broken: dict[str, str] = {}
+
+    async def attempt(adapter: Adapter, task: Task, repeat: int) -> Observation | None:
+        try:
+            return await _attempt(adapter, taskset.kind, task, repeat, guard_s)
+        except TargetBroken as exc:
+            log.warning("target %s taken out of the run: %s", adapter.target_id, exc)
+            broken[adapter.target_id] = str(exc)
+            say(f"  drop {adapter.target_id}: client-side error: {exc}")
+            return None
 
     rng = random.Random(f"{settings.seed}:{suite.name}")
     for adapter in adapters:
         for _ in range(settings.warmup):
-            await _attempt(adapter, taskset.kind, taskset.tasks[0], -1, settings.timeout_s)
+            if adapter.target_id not in broken:
+                await attempt(adapter, taskset.tasks[0], -1)
 
     observations: list[Observation] = []
     total = repeats * len(taskset.tasks) * len(adapters)
@@ -189,17 +245,26 @@ async def run_suite(
     for repeat in range(repeats):
         for task in taskset.tasks:
             order = adapters[:]
-            rng.shuffle(order)
+            rng.shuffle(order)  # shuffle all, so dropping a target keeps others' order
             for adapter in order:
-                observations.append(
-                    await _attempt(adapter, taskset.kind, task, repeat, settings.timeout_s)
-                )
                 done += 1
+                if adapter.target_id in broken:
+                    continue
+                obs = await attempt(adapter, task, repeat)
+                if obs is not None:
+                    observations.append(obs)
         say(f"  {suite.name}: round {repeat + 1}/{repeats} ({done}/{total} attempts)")
 
-    # Refresh facts gathered while running (for example prices).
+    # Refresh facts gathered while running (for example prices). A target that
+    # failed on the client side is reported as skipped and its data dropped:
+    # such failures say nothing about the service.
     for adapter in adapters:
-        infos[adapter.target_id] = _target_info(adapter, "ran")
+        if adapter.target_id in broken:
+            reason = f"client-side error, target dropped: {broken[adapter.target_id]}"
+            infos[adapter.target_id] = _target_info(adapter, "skipped", reason)
+        else:
+            infos[adapter.target_id] = _target_info(adapter, "ran")
+    observations = [o for o in observations if o.target_id not in broken]
 
     return SuiteResult(
         name=suite.name,

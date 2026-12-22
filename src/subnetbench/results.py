@@ -17,11 +17,12 @@ class ErrorKind(StrEnum):
     HTTP_5XX = "http_5xx"
     INVALID_RESPONSE = "invalid_response"  # not JSON, wrong envelope
     PROTOCOL_ERROR = "protocol_error"  # well-formed error answer (e.g. JSON-RPC error)
+    MISSING_FIELD = "missing_field"  # answered, but without the field the task checks
 
 
 # Error kinds where the service still answered in its documented format. Such
 # attempts count as *available* but score zero quality.
-ANSWERED_ERROR_KINDS = frozenset({ErrorKind.PROTOCOL_ERROR})
+ANSWERED_ERROR_KINDS = frozenset({ErrorKind.PROTOCOL_ERROR, ErrorKind.MISSING_FIELD})
 
 
 @dataclass(frozen=True)

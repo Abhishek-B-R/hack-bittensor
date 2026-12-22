@@ -8,6 +8,7 @@ documented shape ("conforms"). Published prices are kept in ``facts``.
 
 from __future__ import annotations
 
+import math
 from abc import abstractmethod
 from typing import Any, ClassVar
 
@@ -44,14 +45,16 @@ class CatalogAdapter(Adapter):
 
 
 def as_float(value: Any) -> float | None:
-    """Parse a price that may be a number or a numeric string."""
+    """Parse a finite price that may be a number or a numeric string."""
     if isinstance(value, bool):
         return None
     if isinstance(value, int | float):
-        return float(value)
-    if isinstance(value, str):
+        result = float(value)
+    elif isinstance(value, str):
         try:
-            return float(value)
+            result = float(value)
         except ValueError:
             return None
-    return None
+    else:
+        return None
+    return result if math.isfinite(result) else None

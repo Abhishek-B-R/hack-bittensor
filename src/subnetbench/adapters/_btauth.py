@@ -46,6 +46,11 @@ def sign_headers(
     return {str(k): str(v) for k, v in headers.items()}
 
 
+def check_wallet(wallet: Any, receiver: str) -> None:
+    """Fail early (in prepare) if the hotkey cannot be loaded or cannot sign."""
+    sign_headers(wallet, method="POST", path="/", body=b"", receiver=receiver)
+
+
 def publisher_hotkey(services_document: Any) -> str:
     """First publisher hotkey of a services document (the btauth receiver)."""
     publishers = (

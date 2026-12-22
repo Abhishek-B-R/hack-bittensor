@@ -39,12 +39,13 @@ class JsonRpcAdapter(Adapter):
     async def run(self, kind: SuiteKind, task: Task) -> AdapterOutput:
         timed = await self.http.request("POST", self.endpoint, json_body=jsonrpc_call(task))
         data = parse_json(timed)
-        if not isinstance(data, dict) or ("result" not in data and "error" not in data):
+        error = data.get("error") if isinstance(data, dict) else None
+        if not isinstance(data, dict) or ("result" not in data and error is None):
             raise AdapterError(
                 ErrorKind.INVALID_RESPONSE, "not a JSON-RPC 2.0 response", timed.latency_s
             )
-        if "error" in data:
-            err = data["error"] if isinstance(data["error"], dict) else {}
+        if error is not None:  # some gateways send "error": null alongside a result
+            err = error if isinstance(error, dict) else {}
             raise AdapterError(
                 ErrorKind.PROTOCOL_ERROR,
                 f"JSON-RPC error {err.get('code')}: {err.get('message')}",
