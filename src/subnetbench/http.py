@@ -11,6 +11,7 @@ are not written to disk. Request bodies and response bodies are stored.
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
 import time
@@ -44,27 +45,50 @@ def _request_key(method: str, url: str, body: bytes) -> str:
 
 
 class Recorder:
-    """Appends every exchange to ``<dir>/recording.jsonl``."""
+    """Writes every exchange, including failed ones, to ``<dir>/recording.jsonl``.
+
+    An existing recording in the directory is replaced, never appended to.
+    Response bodies are stored as base64 of the raw bytes so replay is
+    byte-identical whatever the charset.
+    """
 
     def __init__(self, directory: Path):
         directory.mkdir(parents=True, exist_ok=True)
         self.path = directory / RECORDING_FILE
+        self.path.write_text("", encoding="utf-8")
 
-    def append(
-        self, method: str, url: str, body: bytes, response: httpx.Response, elapsed_s: float
-    ) -> None:
-        entry = {
+    def _write(self, entry: dict[str, Any]) -> None:
+        with self.path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry) + "\n")
+
+    @staticmethod
+    def _base(method: str, url: str, body: bytes, elapsed_s: float) -> dict[str, Any]:
+        return {
             "key": _request_key(method, url, body),
             "method": method,
             "url": url,
             "request_body": body.decode("utf-8", errors="replace") if body else None,
-            "status": response.status_code,
-            "content_type": response.headers.get("content-type"),
-            "body": response.text,
             "elapsed_s": elapsed_s,
         }
-        with self.path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(entry) + "\n")
+
+    def append(
+        self, method: str, url: str, body: bytes, response: httpx.Response, elapsed_s: float
+    ) -> None:
+        entry = self._base(method, url, body, elapsed_s)
+        entry.update(
+            status=response.status_code,
+            content_type=response.headers.get("content-type"),
+            body_b64=base64.b64encode(response.content).decode("ascii"),
+        )
+        self._write(entry)
+
+    def append_failure(
+        self, method: str, url: str, body: bytes, failure: str, message: str, elapsed_s: float
+    ) -> None:
+        """Record an exchange that produced no response (``timeout`` or ``transport``)."""
+        entry = self._base(method, url, body, elapsed_s)
+        entry.update(failure=failure, message=message[:_MAX_ERROR_CHARS])
+        self._write(entry)
 
 
 class Replayer:
@@ -88,14 +112,24 @@ class Replayer:
         if not queue:
             raise httpx.ConnectError(f"replay: no recorded response left for {key}")
         entry = queue.popleft()
+        elapsed = float(entry["elapsed_s"])
+        failure = entry.get("failure")
+        if failure == "timeout":
+            raise httpx.ReadTimeout(f"replayed timeout: {entry.get('message', '')}")
+        if failure is not None:
+            raise httpx.ConnectError(f"replayed transport error: {entry.get('message', '')}")
         headers = {"content-type": entry["content_type"]} if entry.get("content_type") else {}
+        if "body_b64" in entry:
+            content = base64.b64decode(entry["body_b64"])
+        else:  # recordings made before raw bodies were stored
+            content = entry["body"].encode("utf-8")
         response = httpx.Response(
             status_code=entry["status"],
             headers=headers,
-            content=entry["body"].encode("utf-8"),
+            content=content,
             request=httpx.Request(method, url, content=body),
         )
-        return response, float(entry["elapsed_s"])
+        return response, elapsed
 
 
 @dataclass(frozen=True)
@@ -135,11 +169,14 @@ class Http:
         *,
         recorder: Recorder | None = None,
         replayer: Replayer | None = None,
+        timeout_s: float | None = None,
     ):
         if recorder is not None and replayer is not None:
             raise ValueError("record and replay are mutually exclusive")
         self.client = client
         self.pacer = pacer
+        #: Total time allowed for one request, measured after pacing.
+        self.timeout_s = timeout_s
         self.recorder = recorder
         self.replayer = replayer
 
@@ -150,7 +187,25 @@ class Http:
             return self.replayer.take(method, url, body)
         await self.pacer.wait(url)
         start = time.perf_counter()
-        response = await self.client.request(method, url, content=body, headers=headers)
+        try:
+            call = self.client.request(method, url, content=body, headers=headers)
+            if self.timeout_s is None:
+                response = await call
+            else:
+                try:
+                    response = await asyncio.wait_for(call, self.timeout_s)
+                except TimeoutError as exc:
+                    raise httpx.TimeoutException(
+                        f"no complete response within {self.timeout_s:g} s"
+                    ) from exc
+        except httpx.HTTPError as exc:
+            if self.recorder is not None:
+                kind = "timeout" if isinstance(exc, httpx.TimeoutException) else "transport"
+                self.recorder.append_failure(
+                    method, url, body, kind, f"{type(exc).__name__}: {exc}",
+                    time.perf_counter() - start,
+                )  # fmt: skip
+            raise
         elapsed = time.perf_counter() - start
         if self.recorder is not None:
             self.recorder.append(method, url, body, response, elapsed)
@@ -201,7 +256,7 @@ def encode_json(value: Any) -> bytes:
 def parse_json(timed: TimedResponse) -> Any:
     try:
         return timed.response.json()
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:  # RecursionError: absurdly deep nesting
         snippet = timed.response.text[:80].replace("\n", " ")
         raise AdapterError(
             ErrorKind.INVALID_RESPONSE, f"response is not JSON: {snippet!r}", timed.latency_s
