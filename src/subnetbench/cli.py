@@ -161,7 +161,10 @@ async def _run_suites(
             results.append(await run_suite(suite, cfg.run, http, progress=say))
             if results[-1].interrupted:
                 break
-        return results, replayer.remaining if replayer is not None else 0
+        # Only the selected suites count: a --suite subset of a recording
+        # leaves the other suites' exchanges unused by design.
+        unused = replayer.remaining_in({s.name for s in suites}) if replayer is not None else 0
+        return results, unused
 
 
 def _without_network_secret(

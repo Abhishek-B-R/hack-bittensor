@@ -24,7 +24,7 @@ import math
 import time
 import zlib
 from collections import defaultdict, deque
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -112,6 +112,10 @@ class Recorder:
         """Record that a target was skipped in preparation (replayed as such)."""
         self._write({"scope": scope_name, "skipped": reason[:_MAX_ERROR_CHARS]})
 
+    def dropped(self, scope_name: str, reason: str) -> None:
+        """Record that a target was dropped for a client-side error (replayed as such)."""
+        self._write({"scope": scope_name, "dropped": reason[:_MAX_ERROR_CHARS]})
+
     @staticmethod
     def _base(method: str, url: str, body: bytes, elapsed_s: float) -> dict[str, Any]:
         return {
@@ -158,6 +162,7 @@ class Replayer:
         self._queues: dict[tuple[str | None, str], deque[dict[str, Any]]] = defaultdict(deque)
         self._scopes: set[str] = set()
         self._skipped: dict[str, str] = {}
+        self._dropped: dict[str, str] = {}
         with path.open(encoding="utf-8") as fh:
             for number, line in enumerate(fh, start=1):
                 if not line.strip():
@@ -168,6 +173,8 @@ class Replayer:
                     self._scopes.add(name)
                 if "skipped" in entry:
                     self._skipped[str(name)] = entry["skipped"]
+                elif "dropped" in entry:
+                    self._dropped[str(name)] = entry["dropped"]
                 else:
                     self._queues[(name, entry["key"])].append(entry)
         self.scoped = bool(self._scopes)
@@ -177,9 +184,28 @@ class Replayer:
         """Recorded exchanges not served (non-zero means the run diverged)."""
         return sum(len(q) for q in self._queues.values())
 
+    def remaining_in(self, suites: Collection[str]) -> int:
+        """Unserved exchanges of the given suites (all of them for older recordings)."""
+        if not self.scoped:
+            return self.remaining
+        return sum(
+            len(q)
+            for (name, _), q in self._queues.items()
+            if name is not None and name.split("/", 1)[0] in suites
+        )
+
     def skip_reason(self, scope_name: str) -> str | None:
         """Why the target was skipped in preparation when recorded, if it was."""
         return self._skipped.get(scope_name)
+
+    def drop_reason(self, scope_name: str) -> str | None:
+        """Why the target was dropped during attempts when recorded, if it was."""
+        return self._dropped.get(scope_name)
+
+    def discard(self, scope_name: str) -> None:
+        """Forget a target's unserved exchanges (it is skipped, as when recorded)."""
+        for name, key in [k for k in self._queues if k[0] == scope_name]:
+            del self._queues[(name, key)]
 
     def was_recorded(self, scope_name: str, url: str) -> bool:
         """Whether the recording has anything for this target at all."""
@@ -230,10 +256,11 @@ def _validated_entry(line: str, where: str) -> dict[str, Any]:
         raise ValueError(f"{where}: not a JSON object")
     if entry.get("scope") is not None and not isinstance(entry["scope"], str):
         raise ValueError(f"{where}: scope must be a string")
-    if "skipped" in entry:
-        if not isinstance(entry["skipped"], str) or not isinstance(entry.get("scope"), str):
-            raise ValueError(f"{where}: a skip marker needs a scope and a reason")
-        return entry
+    for marker in ("skipped", "dropped"):
+        if marker in entry:
+            if not isinstance(entry[marker], str) or not isinstance(entry.get("scope"), str):
+                raise ValueError(f"{where}: a {marker} marker needs a scope and a reason")
+            return entry
     for field in ("key", "method", "url"):
         if not isinstance(entry.get(field), str):
             raise ValueError(f"{where}: missing or invalid {field!r}")
