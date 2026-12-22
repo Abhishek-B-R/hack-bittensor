@@ -149,4 +149,73 @@ def test_tiny_but_significant_latency_gap_is_a_tie() -> None:
     _, v_loose = analyse(data, loose)
     assert v_loose[Metric.LATENCY].ranking == ["a", "b"]
     assert v_strict[Metric.LATENCY].ranking is None
-    assert "threshold" in v_strict[Metric.LATENCY].unresolved[0]
+    assert "smallest effect of interest" in v_strict[Metric.LATENCY].unresolved[0]
+
+
+def test_skewed_quality_differences_name_no_winner() -> None:
+    # a beats b by 0.05 on 19 items and loses by 1.0 on one: the rank test
+    # favours a while the mean favours b. No winner may be printed.
+    a = [_obs("a", f"t{i}", 0, 0.1, score=1.0 if i < 19 else 0.0) for i in range(20)]
+    b = [_obs("b", f"t{i}", 0, 0.1, score=0.95 if i < 19 else 1.0) for i in range(20)]
+    _, verdicts = analyse({"a": a, "b": b}, SETTINGS)
+    quality = verdicts[Metric.QUALITY]
+    assert quality.ranking is None
+    assert quality.supported == []
+    assert quality.comparisons[0].status == "inconsistent"
+
+
+def test_skewed_latency_differences_name_no_winner() -> None:
+    # a is 20 ms faster on 21 items and 500 ms slower on 19.
+    a = [_obs("a", f"t{i}", 0, 0.08 if i < 21 else 0.6) for i in range(40)]
+    b = [_obs("b", f"t{i}", 0, 0.10) for i in range(40)]
+    _, verdicts = analyse({"a": a, "b": b}, SETTINGS)
+    latency = verdicts[Metric.LATENCY]
+    assert latency.ranking is None
+    assert latency.supported == []
+
+
+def test_large_availability_gap_does_not_overflow() -> None:
+    up = [_obs("up", f"t{i}", 0, 0.1) for i in range(1100)]
+    down = [_obs("down", f"t{i}", 0, None, available=False) for i in range(1100)]
+    _, verdicts = analyse({"up": up, "down": down}, SETTINGS)
+    assert verdicts[Metric.AVAILABILITY].ranking == ["up", "down"]
+
+
+def test_statements_use_configured_confidence() -> None:
+    settings = AnalysisSettings(confidence=0.5, bootstrap_resamples=500, min_pairs=10)
+    data = {"a": _series("a", 0.1), "b": _series("b", 0.4)}
+    _, verdicts = analyse(data, settings)
+    assert "50% CI" in verdicts[Metric.LATENCY].supported[0]
+
+
+def test_gap_exactly_at_threshold_counts() -> None:
+    data = {
+        "a": [_obs("a", f"t{i}", 0, 0.1) for i in range(20)],
+        "b": [_obs("b", f"t{i}", 0, 0.11) for i in range(20)],
+    }
+    _, verdicts = analyse(data, SETTINGS)
+    assert verdicts[Metric.LATENCY].ranking == ["a", "b"]
+
+
+def test_equal_medians_are_ordered_by_paired_evidence() -> None:
+    # Both medians are 1.0 s, but on the 20 shared items a is always faster;
+    # b's extra unpaired items pull its median down to a tie.
+    a = [_obs("a", f"t{i}", 0, 1.0) for i in range(20)]
+    b = (
+        [_obs("b", f"t{i}", 0, 1.1) for i in range(20)]
+        + [_obs("b", f"u{i}", 0, 0.5) for i in range(19)]
+        + [_obs("b", f"v{i}", 0, 1.0) for i in range(2)]
+    )
+    summaries, verdicts = analyse({"b": b, "a": a}, SETTINGS)
+    assert summaries["a"].latency_median_s is not None
+    assert summaries["b"].latency_median_s is not None
+    assert summaries["a"].latency_median_s.estimate == summaries["b"].latency_median_s.estimate
+    assert verdicts[Metric.LATENCY].ranking == ["a", "b"]
+
+
+def test_duplicate_items_are_rejected() -> None:
+    import pytest
+
+    dup = [_obs("a", "t0", 0, 0.1), _obs("a", "t0", 0, 0.2)]
+    with pytest.raises(ValueError, match="duplicate"):
+        analyse({"a": dup}, SETTINGS)

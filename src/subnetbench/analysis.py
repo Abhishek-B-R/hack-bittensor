@@ -46,6 +46,14 @@ class Metric(StrEnum):
     QUALITY = "quality"
 
 
+class PairStatus(StrEnum):
+    NOT_TESTED = "not_tested"  # fewer than min_pairs shared items
+    NOT_SIGNIFICANT = "not_significant"
+    BELOW_THRESHOLD = "below_threshold"  # significant, but smaller than the effect of interest
+    INCONSISTENT = "inconsistent"  # test and effect estimate or interval disagree
+    SEPARATED = "separated"
+
+
 LOWER_IS_BETTER = {Metric.LATENCY: True, Metric.AVAILABILITY: False, Metric.QUALITY: False}
 
 
@@ -100,8 +108,9 @@ class Comparison:
     n_items: int  # items both targets have data for
     test: TestResult | None  # None when too few pairs to test
     p_adjusted: float | None
-    better: str | None  # target id favoured by a significant result, else None
+    better: str | None  # target id favoured by a supported result, else None
     effect: Interval | None  # a minus b (seconds, or proportion / score difference)
+    status: str = "separated"  # see PairStatus
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -115,6 +124,7 @@ class Comparison:
             "p_value": self.test.p_value if self.test else None,
             "p_adjusted": self.p_adjusted,
             "better": self.better,
+            "status": self.status,
             "effect_a_minus_b": self.effect.as_dict() if self.effect else None,
         }
 
@@ -248,6 +258,42 @@ def _ms(seconds: float) -> str:
     return f"{value + 0:d}"  # + 0 turns -0 into 0
 
 
+_THRESHOLD_TOLERANCE = 1e-9
+
+
+def _decide(
+    metric: Metric,
+    a: str,
+    b: str,
+    test: TestResult | None,
+    p_adjusted: float | None,
+    effect: Interval | None,
+    settings: AnalysisSettings,
+) -> tuple[PairStatus, str | None]:
+    """Whether a pair is separated, and in whose favour.
+
+    The direction comes from the test itself. The effect estimate must point
+    the same way and its interval must exclude zero; otherwise the evidence
+    is contradictory (for example skewed differences) and no winner is named.
+    """
+    if test is None or p_adjusted is None:
+        return PairStatus.NOT_TESTED, None
+    if p_adjusted >= settings.alpha or test.direction == 0 or effect is None:
+        return PairStatus.NOT_SIGNIFICANT, None
+    lower_better = LOWER_IS_BETTER[metric]
+    a_wins = (test.direction < 0) == lower_better
+    # Sign of (a - b) that favours the winner.
+    sign = test.direction
+    consistent = effect.estimate * sign > 0 and effect.low * sign > 0 and effect.high * sign > 0
+    if not consistent:
+        return PairStatus.INCONSISTENT, None
+    if metric is Metric.LATENCY and abs(effect.estimate) < (
+        settings.min_latency_effect_s - _THRESHOLD_TOLERANCE
+    ):
+        return PairStatus.BELOW_THRESHOLD, None
+    return PairStatus.SEPARATED, a if a_wins else b
+
+
 def _describe(metric: Metric, comparison: Comparison) -> str:
     assert comparison.better is not None and comparison.effect is not None
     winner = comparison.better
@@ -260,13 +306,13 @@ def _describe(metric: Metric, comparison: Comparison) -> str:
     if metric is Metric.LATENCY:
         return (
             f"{winner} is faster than {loser}: median paired difference "
-            f"{_ms(-est)} ms (95% CI {_ms(-hi)} to {_ms(-lo)} ms), "
+            f"{_ms(-est)} ms ({eff.confidence:.0%} CI {_ms(-hi)} to {_ms(-lo)} ms), "
             f"{p}, n = {comparison.n_items}"
         )
     noun = "available" if metric is Metric.AVAILABILITY else "accurate"
     return (
         f"{winner} is more {noun} than {loser}: difference {est:+.3f} "
-        f"(95% CI {lo:+.3f} to {hi:+.3f}), {p}, n = {comparison.n_items}"
+        f"({eff.confidence:.0%} CI {lo:+.3f} to {hi:+.3f}), {p}, n = {comparison.n_items}"
     )
 
 
@@ -293,51 +339,62 @@ def compare(
 
     lower_better = LOWER_IS_BETTER[metric]
     comparisons: list[Comparison] = []
+    unit = "ms" if metric is Metric.LATENCY else ""
     for i, (a, b, pairs, test) in enumerate(raw):
         p_adj = adj_by_index.get(i)
         effect = _effect(metric, pairs, settings) if pairs else None
-        better: str | None = None
-        significant = test is not None and p_adj is not None and p_adj < settings.alpha
-        threshold = settings.min_latency_effect_s if metric is Metric.LATENCY else 0.0
-        large_enough = effect is not None and abs(effect.estimate) >= max(threshold, 1e-12)
-        if significant and effect is not None and large_enough:
-            a_wins = (effect.estimate < 0) == lower_better
-            better = a if a_wins else b
-        comparisons.append(Comparison(metric, a, b, len(pairs), test, p_adj, better, effect))
+        status, better = _decide(metric, a, b, test, p_adj, effect, settings)
+        comparisons.append(
+            Comparison(metric, a, b, len(pairs), test, p_adj, better, effect, status.value)
+        )
 
     supported = [_describe(metric, c) for c in comparisons if c.better is not None]
 
-    order = sorted(
-        ids,
-        key=lambda t: _point(summaries[t], metric) or 0.0,  # ids all have a point
-        reverse=not lower_better,
-    )
+    wins = {t: 0 for t in ids}
+    for c in comparisons:
+        if c.better is not None:
+            wins[c.better] += 1
+
+    def rank_key(t: str) -> tuple[float, int]:
+        point = _point(summaries[t], metric) or 0.0  # every id has a point
+        # Better point first; equal points are broken by paired wins.
+        return (point if lower_better else -point, -wins[t])
+
+    order = sorted(ids, key=rank_key)
     position = {t: k for k, t in enumerate(order)}
     problems: list[str] = []
     for c in comparisons:
         first, second = sorted((c.a, c.b), key=position.__getitem__)
-        if c.test is None:
+        pair = f"{first} vs {second}"
+        if c.status == PairStatus.NOT_TESTED:
+            problems.append(f"{pair}: only {c.n_items} paired items (need {settings.min_pairs})")
+        elif c.status == PairStatus.NOT_SIGNIFICANT:
             problems.append(
-                f"{first} vs {second}: only {c.n_items} paired items (need {settings.min_pairs})"
+                f"{pair}: not significant ({holm_clause(c.p_adjusted)}, n = {c.n_items})"
             )
-        elif c.better is None and c.p_adjusted is not None and c.p_adjusted < settings.alpha:
+        elif c.status == PairStatus.BELOW_THRESHOLD:
             problems.append(
-                f"{first} vs {second}: significant ({holm_clause(c.p_adjusted)}) but "
-                f"smaller than the {settings.min_latency_effect_s * 1000:g} ms threshold"
+                f"{pair}: significant ({holm_clause(c.p_adjusted)}) but smaller than the "
+                f"{settings.min_latency_effect_s * 1000:g} {unit} smallest effect of interest"
+            )
+        elif c.status == PairStatus.INCONSISTENT:
+            problems.append(
+                f"{pair}: significant ({holm_clause(c.p_adjusted)}) but the effect estimate "
+                "or its interval does not agree with the direction of the test"
             )
         elif c.better != first:
             problems.append(
-                f"{first} vs {second}: not significant ({holm_clause(c.p_adjusted)}, "
-                f"n = {c.n_items})"
+                f"{pair}: {c.better} is better on paired items, against the order of the "
+                "per-target estimates"
             )
     if problems:
         points = {_point(summaries[t], metric) for t in ids}
-        if len(points) == 1:
+        if len(points) == 1 and not supported:
             reason = "No ranking: every target has the same estimate, so there is nothing to order."
         else:
             reason = (
-                f"No ranking: {len(problems)} of {len(comparisons)} pairs are not separated "
-                f"at alpha = {settings.alpha} (Holm-adjusted)."
+                f"No ranking: {len(problems)} of {len(comparisons)} pairs do not support the "
+                f"order (alpha = {settings.alpha}, Holm-adjusted)."
             )
         return Verdict(metric, None, reason, supported, comparisons, problems)
     reason = (
@@ -350,6 +407,10 @@ def compare(
 def analyse(
     observations: Mapping[str, Sequence[Observation]], settings: AnalysisSettings
 ) -> tuple[dict[str, TargetSummary], dict[Metric, Verdict]]:
+    for target, obs in observations.items():
+        items = [o.item for o in obs]
+        if len(items) != len(set(items)):
+            raise ValueError(f"target {target!r} has duplicate (task, repeat) observations")
     summaries = {t: summarise(t, obs, settings) for t, obs in observations.items()}
     verdicts = {m: compare(m, observations, summaries, settings) for m in Metric}
     return summaries, verdicts
