@@ -1,6 +1,6 @@
 # Sample report (real run)
 
-Produced on 2026-12-22 by `subnetbench run --out reports/sample` with the
+Produced on 2026-12-22 by `subnetbench run` from a fresh clone, with the
 default `configs/bench.toml`, against the live services, from a single cloud
 machine. Not a fixture: every number comes from real requests made during
 that run. Latency reflects that machine's network location only.
