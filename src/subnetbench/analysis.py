@@ -18,7 +18,7 @@ cost trade off differently for different users.
 from __future__ import annotations
 
 import itertools
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
@@ -250,7 +250,7 @@ def _describe(metric: Metric, comparison: Comparison) -> str:
 
 def compare(
     metric: Metric,
-    observations: dict[str, Sequence[Observation]],
+    observations: Mapping[str, Sequence[Observation]],
     summaries: dict[str, TargetSummary],
     settings: AnalysisSettings,
 ) -> Verdict:
@@ -315,7 +315,7 @@ def compare(
 
 
 def analyse(
-    observations: dict[str, Sequence[Observation]], settings: AnalysisSettings
+    observations: Mapping[str, Sequence[Observation]], settings: AnalysisSettings
 ) -> tuple[dict[str, TargetSummary], dict[Metric, Verdict]]:
     summaries = {t: summarise(t, obs, settings) for t, obs in observations.items()}
     verdicts = {m: compare(m, observations, summaries, settings) for m in Metric}
