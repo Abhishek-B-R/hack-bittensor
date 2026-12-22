@@ -288,7 +288,7 @@ def _ci_label(meta: Mapping[str, Any]) -> str:
     """``95% CI``, from the analysis settings the report was made with."""
     analysis = meta.get("analysis")
     confidence = analysis.get("confidence") if isinstance(analysis, Mapping) else None
-    return f"{_fmt(confidence, '.0%')} CI" if confidence is not None else "CI"
+    return f"{_fmt(confidence, 'g', 100)}% CI" if confidence is not None else "CI"
 
 
 def _prices(rows: list[Mapping[str, Any]], chat_ran: bool) -> str:
@@ -416,7 +416,7 @@ def _methods(meta: Mapping[str, Any]) -> str:
         "A ranking is printed only if every pair differs significantly in the order "
         f"shown, and pairs with fewer than {_e(a['min_pairs'])} shared items are never "
         "considered separated. There is no composite score.</li>"
-        f"<li>Confidence {_fmt(a['confidence'], '.0%')}, {_e(a['bootstrap_resamples'])} "
+        f"<li>Confidence {_fmt(a['confidence'], 'g', 100)}%, {_e(a['bootstrap_resamples'])} "
         f"bootstrap resamples, seed {_e(a['seed'])}.</li>"
         "<li>Significance comes from the rank test; the effect size shown is the median "
         "(latency) or mean (other metrics) of paired differences with a bootstrap interval. "

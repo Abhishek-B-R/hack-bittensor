@@ -348,17 +348,17 @@ def _describe(metric: Metric, comparison: Comparison) -> str:
     if metric is Metric.LATENCY:
         return (
             f"{winner} is faster than {loser}: median paired difference "
-            f"{_ms(-est)} ms ({eff.confidence:.0%} CI {_ms(-hi)} to {_ms(-lo)} ms), "
+            f"{_ms(-est)} ms ({eff.confidence * 100:g}% CI {_ms(-hi)} to {_ms(-lo)} ms), "
             f"{p}, {n}"
         )
     if metric is Metric.AVAILABILITY:
         return (
             f"{winner} is more available than {loser}: difference {est:+.3f} "
-            f"({eff.confidence:.0%} CI {lo:+.3f} to {hi:+.3f}), {p}, {n}"
+            f"({eff.confidence * 100:g}% CI {lo:+.3f} to {hi:+.3f}), {p}, {n}"
         )
     return (
         f"{winner} is more accurate than {loser}: mean per-task difference {est:+.3f} "
-        f"({eff.confidence:.0%} CI {lo:+.3f} to {hi:+.3f}), {p}, {n}"
+        f"({eff.confidence * 100:g}% CI {lo:+.3f} to {hi:+.3f}), {p}, {n}"
     )
 
 
