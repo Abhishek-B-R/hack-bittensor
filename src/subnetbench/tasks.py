@@ -145,14 +145,34 @@ def score(expect: Expectation, output: Any) -> float | None:
     return 1.0 if abs(float(match.group()) - float(expect.value)) <= expect.tolerance else 0.0
 
 
+class _Tag:
+    """Type tags for :func:`_hashable`; instances never occur in JSON data."""
+
+    __slots__ = ("name",)
+
+    def __init__(self, name: str):
+        self.name = name
+
+    def __repr__(self) -> str:
+        return f"<{self.name}>"
+
+
+_BOOL, _OBJECT, _ARRAY = _Tag("bool"), _Tag("object"), _Tag("array")
+
+
 def _hashable(value: Any) -> Any:
-    """Hashable, type-strict form: ``true`` never equals ``1`` (Python says it does)."""
+    """Hashable, type-strict form of JSON data.
+
+    ``true`` never equals ``1`` (Python says it does), and an object never
+    equals an array of pairs. Integers and floats with the same value are
+    equal, as in JSON. Tags are private objects, so data cannot imitate them.
+    """
     if isinstance(value, bool):
-        return ("bool", value)
+        return (_BOOL, value)
     if isinstance(value, dict):
-        return tuple(sorted((k, _hashable(v)) for k, v in value.items()))
-    if isinstance(value, list):
-        return tuple(_hashable(v) for v in value)
+        return (_OBJECT, tuple(sorted((str(k), _hashable(v)) for k, v in value.items())))
+    if isinstance(value, list | tuple):
+        return (_ARRAY, tuple(_hashable(v) for v in value))
     return value
 
 
