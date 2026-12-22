@@ -149,7 +149,11 @@ def fetch_summaries(
     say = progress or (lambda _m: None)
     summaries: list[MetagraphSummary] = []
     failures: list[MetagraphFailure] = []
-    subtensor = bt.Subtensor(network=network)
+    try:
+        subtensor = bt.Subtensor(network=network)
+    except Exception as exc:  # unknown network, unreachable endpoint, ...
+        message = f"could not connect to {network}: {type(exc).__name__}: {exc}"[:300]
+        return [], [MetagraphFailure(n, message) for n in netuids]
     try:
         for i, netuid in enumerate(netuids):
             if i:
@@ -163,7 +167,13 @@ def fetch_summaries(
             if mg is None:
                 failures.append(MetagraphFailure(netuid, "subnet does not exist"))
                 continue
-            summaries.append(summarise(mg))
+            try:
+                summaries.append(summarise(mg))
+            except Exception as exc:  # unexpected SDK shapes must not lose the report
+                failures.append(
+                    MetagraphFailure(netuid, f"could not summarise: {type(exc).__name__}: {exc}")
+                )
+                continue
             say(f"  metagraph SN{netuid}: {summaries[-1].registered} neurons")
     finally:
         close = getattr(subtensor, "close", None)

@@ -15,11 +15,11 @@ from typing import Any
 from . import __version__
 from .adapters import registry
 from .analysis import AnalysisSettings
-from .config import BenchConfig, ConfigError, load_config, load_dotenv
+from .config import BenchConfig, ConfigError, RunSettings, load_config, load_dotenv
 from .http import HostPacer, Http, Recorder, Replayer, build_client
 from .metagraph import MetagraphFailure, MetagraphSummary, fetch_summaries
 from .report import build_report, render_html
-from .runner import SuiteResult, run_suite
+from .runner import SuiteResult, run_suite, validate_suites
 
 DEFAULT_CONFIG = Path("configs/bench.toml")
 
@@ -32,8 +32,32 @@ def _say(quiet: bool) -> Any:
     return emit
 
 
+def _project_root(start: Path) -> Path | None:
+    for folder in (start.resolve(), *start.resolve().parents):
+        if (folder / "pyproject.toml").is_file():
+            return folder
+    return None
+
+
+def _portable(path: Path, base: Path) -> str:
+    """Path for report files, never revealing the machine's directory layout.
+
+    Relative to the project root (found from the config folder) or to the
+    working directory when inside one of them; otherwise ``<external>/name``.
+    """
+    resolved = path.resolve()
+    for root in (_project_root(base), Path.cwd().resolve()):
+        if root is None:
+            continue
+        try:
+            return str(resolved.relative_to(root)) or "."
+        except ValueError:
+            continue
+    return f"<external>/{resolved.name}"
+
+
 def _relative(path: Path) -> str:
-    """Path relative to the working directory when inside it (keeps reports portable)."""
+    """Path relative to the working directory when inside it (for terminal output)."""
     resolved = path.resolve()
     try:
         return str(resolved.relative_to(Path.cwd()))
@@ -41,11 +65,11 @@ def _relative(path: Path) -> str:
         return str(resolved)
 
 
-def _config_for_report(cfg: BenchConfig) -> dict[str, Any]:
+def _config_for_report(cfg: BenchConfig, base: Path, out_dir: Path) -> dict[str, Any]:
     data = cfg.model_dump(mode="json")
-    data["output_dir"] = _relative(cfg.output_dir)
+    data["output_dir"] = _portable(out_dir, base)
     for suite, original in zip(data["suites"], cfg.suites, strict=True):
-        suite["tasks"] = _relative(original.tasks)
+        suite["tasks"] = _portable(original.tasks, base)
     return data
 
 
@@ -103,11 +127,18 @@ async def _run_suites(
     unknown = set(only) - {s.name for s in cfg.suites}
     if unknown:
         raise ConfigError(f"unknown suite(s): {', '.join(sorted(unknown))}")
-    recorder = Recorder(record_dir) if record_dir else None
-    replayer = Replayer(replay_dir) if replay_dir else None
+    try:
+        replayer = Replayer(replay_dir) if replay_dir else None
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"cannot read recording: {exc}") from exc
     pacer = HostPacer(cfg.run.host_min_interval_s, enabled=replayer is None)
     async with build_client(timeout_s=cfg.run.timeout_s, user_agent=cfg.run.user_agent) as client:
-        http = Http(client, pacer, recorder=recorder, replayer=replayer)
+        http = Http(client, pacer, replayer=replayer, timeout_s=cfg.run.timeout_s)
+        # Every suite's tasks, adapters and options are checked before any
+        # traffic, so a typo in a late suite cannot waste an earlier live run.
+        validate_suites(suites, http)
+        if record_dir is not None:
+            http.recorder = Recorder(record_dir)
         results = []
         for suite in suites:
             say(f"suite {suite.name}: {len(suite.targets)} targets")
@@ -127,8 +158,21 @@ def cmd_run(args: argparse.Namespace) -> int:
     say = _say(args.quiet)
     cfg = load_config(args.config)
     if args.repeats is not None:
-        cfg = cfg.model_copy(update={"run": cfg.run.model_copy(update={"repeats": args.repeats})})
+        # The flag wins over both run.repeats and per-suite repeats.
+        cfg = cfg.model_copy(
+            update={
+                "run": RunSettings.model_validate(
+                    {**cfg.run.model_dump(), "repeats": args.repeats}
+                ),
+                "suites": [s.model_copy(update={"repeats": None}) for s in cfg.suites],
+            }
+        )
+    if cfg.mode == "metagraph-only" and (args.suite or args.replay or args.record):
+        raise ConfigError("--suite, --record and --replay do not apply to metagraph-only mode")
+    if cfg.mode == "bench" and not cfg.suites and not _metagraph_netuids(cfg, []):
+        raise ConfigError("nothing to do: no suites and no metagraph netuids")
     out_dir = Path(args.out) if args.out else cfg.output_dir
+    base = args.config.parent
     loaded = load_dotenv()
     if loaded:
         say(f"loaded {len(loaded)} variable(s) from .env")
@@ -160,7 +204,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         bootstrap_resamples=cfg.run.bootstrap_resamples,
         seed=cfg.run.seed,
     )
-    source = "live" if not args.replay else f"replay of {_relative(Path(args.replay))}"
+    source = "live" if not args.replay else f"replay of {_portable(Path(args.replay), base)}"
     report = build_report(
         suites=suites,
         settings=settings,
@@ -168,7 +212,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         metagraph=summaries,
         metagraph_failures=failures,
         data_source=source,
-        config=_config_for_report(cfg),
+        config=_config_for_report(cfg, base, out_dir),
         started_at=started,
         notes=notes,
     )
@@ -176,8 +220,10 @@ def cmd_run(args: argparse.Namespace) -> int:
     if not args.quiet:
         _print_summary(report)
     print(f"\nwrote {_relative(json_path)} and {_relative(html_path)}")
-    nothing = not any(s.observations for s in suites) and not summaries
-    return 1 if nothing else 0
+    # Non-zero when nothing usable was measured (every attempt failed, or no
+    # metagraph could be read), so scripts and CI notice a dead run.
+    answered = any(o.available for s in suites for o in s.observations)
+    return 0 if answered or summaries else 1
 
 
 def cmd_metagraph(args: argparse.Namespace) -> int:
@@ -211,13 +257,26 @@ def cmd_adapters(_args: argparse.Namespace) -> int:
 
 
 def cmd_render(args: argparse.Namespace) -> int:
-    report = json.loads(Path(args.report).read_text(encoding="utf-8"))
-    if report.get("schema") != "subnetbench.report/1":
+    try:
+        report = json.loads(Path(args.report).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"cannot read {args.report}: {exc}") from exc
+    if not isinstance(report, dict) or report.get("schema") != "subnetbench.report/1":
         raise ConfigError(f"{args.report}: not a subnetbench report")
     out = Path(args.out) if args.out else Path(args.report).with_suffix(".html")
     out.write_text(render_html(report), encoding="utf-8")
     print(f"wrote {_relative(out)}")
     return 0
+
+
+def _repeats(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"not an integer: {text!r}") from exc
+    if not 1 <= value <= 1000:
+        raise argparse.ArgumentTypeError("must be between 1 and 1000")
+    return value
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -233,7 +292,9 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("-c", "--config", type=Path, default=DEFAULT_CONFIG)
     run.add_argument("-o", "--out", help="output directory (default: from the config)")
     run.add_argument("--suite", action="append", default=[], help="only this suite (repeatable)")
-    run.add_argument("--repeats", type=int, help="override run.repeats")
+    run.add_argument(
+        "--repeats", type=_repeats, help="rounds per suite (1-1000); overrides the config"
+    )
     group = run.add_mutually_exclusive_group()
     group.add_argument("--record", type=Path, help="save every HTTP exchange to this directory")
     group.add_argument("--replay", type=Path, help="replay a recording instead of the network")
