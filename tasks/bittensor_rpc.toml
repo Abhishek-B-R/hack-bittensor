@@ -21,7 +21,7 @@ expect = { kind = "equals", value = "0x2f0555cc76fc2840a25a6ea3b9637146806f1f44b
 
 [[task]]
 id = "historical-block-hash"
-description = "Hash of block 5,000,000; needs archive depth."
+description = "Hash of block 5,000,000. Every full node keeps block hashes (lite nodes too); keyless gateways limited to recent blocks refuse it."
 request = { method = "chain_getBlockHash", params = [5000000] }
 expect = { kind = "equals", value = "0x9a1ebce52a78c26f561c486c5491a5538093e2d538ad1071288a63181b4cf3f9" }
 
