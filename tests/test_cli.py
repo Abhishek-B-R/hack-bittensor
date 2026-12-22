@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 
+import httpx
 import pytest
 
 from subnetbench.cli import main
@@ -68,11 +69,29 @@ def test_repeats_flag_is_validated(tmp_path: Path, value: str) -> None:
     assert exc.value.code == 2
 
 
-def test_run_where_every_attempt_failed_exits_nonzero(tmp_path: Path) -> None:
+def test_run_where_every_attempt_failed_exits_nonzero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from subnetbench import cli
+
+    def client(*, timeout_s: float, user_agent: str) -> httpx.AsyncClient:
+        return httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(503)))
+
+    monkeypatch.setattr(cli, "build_client", client)
+    cfg = _config(tmp_path, run="repeats = 2\nhost_min_interval_s = 0")
+    out = tmp_path / "out"
+    assert main(["run", "-c", str(cfg), "-o", str(out), "-q"]) == 1
+    report = json.loads((out / "report.json").read_text())
+    observations = report["suites"][0]["observations"]
+    assert observations and not any(o["available"] for o in observations)
+
+
+def test_run_with_targets_missing_from_recording_skips_them(tmp_path: Path) -> None:
     cfg = _config(tmp_path)
-    # Neither target is in the recording, so every attempt fails.
     cfg.write_text(cfg.read_text().replace('"dynamic"', '"eu"').replace('"entrypoint"', '"lite"'))
     assert _replay(cfg, tmp_path / "out") == 1
+    report = json.loads((tmp_path / "out" / "report.json").read_text())
+    assert {t["status"] for t in report["suites"][0]["targets"]} == {"skipped"}
 
 
 def test_report_paths_never_absolute(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
