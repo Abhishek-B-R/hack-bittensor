@@ -20,11 +20,12 @@ import hashlib
 import json
 import math
 import time
+import zlib
 from collections import defaultdict, deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, quote_plus, urlsplit
 
 import httpx
 
@@ -48,6 +49,10 @@ class ReplayMismatch(Exception):
     Deliberately not an ``httpx.HTTPError``: a replay that diverges from its
     recording is a usage error and must never be reported as a service outage.
     """
+
+    def __init__(self, message: str, url: str):
+        super().__init__(message)
+        self.url = url
 
 
 class AdapterError(Exception):
@@ -106,7 +111,7 @@ class Recorder:
     def append_failure(
         self, method: str, url: str, body: bytes, failure: str, message: str, elapsed_s: float
     ) -> None:
-        """Record an exchange without a usable response (timeout, transport, too_large)."""
+        """Record an exchange without a usable response (timeout, transport, rejected)."""
         entry = self._base(method, url, body, elapsed_s)
         entry.update(failure=failure, message=message[:_MAX_ERROR_CHARS])
         self._write(entry)
@@ -132,18 +137,22 @@ class Replayer:
         """Recorded exchanges not served (non-zero means the run diverged)."""
         return sum(len(q) for q in self._queues.values())
 
+    def has_unused(self, url: str) -> bool:
+        """Whether exchanges with ``url`` remain (so the target was recorded)."""
+        return any(q and q[0]["url"] == url for q in self._queues.values())
+
     def take(self, method: str, url: str, body: bytes) -> tuple[httpx.Response, float]:
         key = _request_key(method, url, body)
         queue = self._queues.get(key)
         if not queue:
-            raise ReplayMismatch(f"no recorded response left for {key}")
+            raise ReplayMismatch(f"no recorded response left for {key}", url)
         entry = queue.popleft()
         elapsed = float(entry["elapsed_s"])
         failure = entry.get("failure")
         if failure == "timeout":
             raise httpx.ReadTimeout(f"replayed timeout: {entry.get('message', '')}")
-        if failure == "too_large":
-            raise ResponseTooLarge.from_message(str(entry.get("message", "")))
+        if failure in ("rejected", "too_large"):  # "too_large": older recordings
+            raise ResponseRejected(str(entry.get("message", "")) or "response rejected")
         if failure is not None:
             raise httpx.ConnectError(f"replayed transport error: {entry.get('message', '')}")
         headers = {"content-type": entry["content_type"]} if entry.get("content_type") else {}
@@ -178,7 +187,7 @@ def _validated_entry(line: str, where: str) -> dict[str, Any]:
         raise ValueError(f"{where}: elapsed_s must be a finite number >= 0")
     failure = entry.get("failure")
     if failure is not None:
-        if failure not in ("timeout", "transport", "too_large"):
+        if failure not in ("timeout", "transport", "rejected", "too_large"):
             raise ValueError(f"{where}: unknown failure {failure!r}")
         return entry
     status = entry.get("status")
@@ -251,14 +260,23 @@ class Http:
         self._home = str(Path.home())
 
     def register_secret(self, value: str | None) -> None:
-        """Remember a credential so :meth:`scrub` removes it from any stored text."""
-        if value and len(value) >= _MIN_SECRET_CHARS:
-            self._secrets.add(value)
+        """Remember a credential so :meth:`scrub` removes it from any stored text.
+
+        The JSON-escaped and URL-encoded forms are remembered too, since a
+        service may echo the key back in either.
+        """
+        if not value or len(value) < _MIN_SECRET_CHARS:
+            return
+        self._secrets.add(value)
+        self._secrets.add(json.dumps(value)[1:-1])
+        self._secrets.add(quote(value, safe=""))
+        self._secrets.add(quote_plus(value, safe=""))
 
     def _register_headers(self, headers: dict[str, str]) -> None:
+        # Long-lived credentials only. btauth signatures are single-use (nonce
+        # bound) and registering one per request would grow without bound.
         for name, value in headers.items():
-            lowered = name.lower()
-            if lowered in SENSITIVE_HEADERS or "signature" in lowered:
+            if name.lower() in SENSITIVE_HEADERS:
                 self.register_secret(value)
                 # "Bearer <key>": the bare key is what a service usually echoes.
                 _, _, bare = value.partition(" ")
@@ -280,15 +298,25 @@ class Http:
     async def _fetch(
         self, method: str, url: str, body: bytes, headers: dict[str, str]
     ) -> httpx.Response:
-        """Read the response with the decoded body capped at ``max_response_bytes``."""
+        """Read the response, decoding it here with a hard cap on the decoded size.
+
+        Raw bytes are decompressed with an output limit, so a compression bomb
+        cannot allocate more than ``max_response_bytes`` (httpx's own decoders
+        have no limit, and stack for ``gzip, gzip``).
+        """
         async with self.client.stream(method, url, content=body, headers=headers) as streamed:
-            chunks: list[bytes] = []
-            size = 0
-            async for chunk in streamed.aiter_bytes():
-                size += len(chunk)
-                if size > self.max_response_bytes:
-                    raise ResponseTooLarge(self.max_response_bytes)
-                chunks.append(chunk)
+            try:
+                # Already read by the transport (httpx.MockTransport does this).
+                content = streamed.content
+            except httpx.ResponseNotRead:
+                decoder = _BoundedDecoder(
+                    streamed.headers.get("content-encoding", ""), self.max_response_bytes
+                )
+                async for chunk in streamed.aiter_raw():
+                    decoder.feed(chunk)
+                content = decoder.finish()
+            if len(content) > self.max_response_bytes:
+                raise ResponseTooLarge(self.max_response_bytes)
         # Rebuilt from the decoded bytes, like a replayed response, so both
         # paths see identical objects (no content-encoding to apply twice).
         content_type = streamed.headers.get("content-type")
@@ -296,7 +324,7 @@ class Http:
         return httpx.Response(
             status_code=streamed.status_code,
             headers=kept,
-            content=b"".join(chunks),
+            content=content,
             request=streamed.request,
         )
 
@@ -318,10 +346,10 @@ class Http:
                     raise httpx.TimeoutException(
                         f"no complete response within {self.timeout_s:g} s"
                     ) from exc
-        except ResponseTooLarge as exc:
+        except ResponseRejected as exc:
             if self.recorder is not None:
                 self.recorder.append_failure(
-                    method, url, body, "too_large", str(exc), time.perf_counter() - start
+                    method, url, body, "rejected", str(exc), time.perf_counter() - start
                 )
             raise
         except httpx.HTTPError as exc:
@@ -364,7 +392,7 @@ class Http:
         self._register_headers(req_headers)
         try:
             response, latency = await self._send(method.upper(), url, body, req_headers)
-        except ResponseTooLarge as exc:
+        except ResponseRejected as exc:
             raise AdapterError(ErrorKind.INVALID_RESPONSE, str(exc)) from exc
         except httpx.TimeoutException as exc:
             raise AdapterError(ErrorKind.TIMEOUT, self.scrub(f"timed out: {exc!s}")) from exc
@@ -393,19 +421,83 @@ def encode_json(value: Any) -> bytes:
     return json.dumps(value, separators=(",", ":"), sort_keys=True).encode("utf-8")
 
 
-class ResponseTooLarge(Exception):
-    """The decoded body passed ``max_response_bytes``; the rest was not read."""
+class ResponseRejected(Exception):
+    """The body was not read in full: too large, or in an unsupported encoding."""
 
-    def __init__(self, limit: int | None = None, message: str | None = None):
-        super().__init__(message or f"response body larger than {limit} bytes")
 
-    @classmethod
-    def from_message(cls, message: str) -> ResponseTooLarge:
-        return cls(message=message or "response body too large (recorded)")
+class ResponseTooLarge(ResponseRejected):
+    def __init__(self, limit: int):
+        super().__init__(f"response body larger than {limit} bytes")
+
+
+#: Content encodings decoded here. The client asks for these only.
+ACCEPTED_ENCODINGS = "gzip, deflate"
+
+
+class _BoundedDecoder:
+    """Incremental gzip/deflate/identity decoder that never exceeds ``limit`` bytes."""
+
+    def __init__(self, content_encoding: str, limit: int):
+        codings = [c.strip().lower() for c in content_encoding.split(",") if c.strip()]
+        codings = [c for c in codings if c != "identity"]
+        if len(codings) > 1:
+            raise ResponseRejected(f"unsupported stacked content-encoding {content_encoding!r}")
+        self._limit = limit
+        self._parts: list[bytes] = []
+        self._size = 0
+        self._zlib: Any = None
+        self._head = b""
+        self._coding = codings[0] if codings else None
+        if self._coding in ("gzip", "x-gzip"):
+            self._zlib = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        elif self._coding not in (None, "deflate"):
+            raise ResponseRejected(f"unsupported content-encoding {content_encoding!r}")
+
+    def _keep(self, data: bytes) -> None:
+        self._size += len(data)
+        if self._size > self._limit:
+            raise ResponseTooLarge(self._limit)
+        self._parts.append(data)
+
+    def feed(self, chunk: bytes) -> None:
+        if self._coding is None:
+            self._keep(chunk)
+            return
+        if self._zlib is None:  # deflate: zlib-wrapped per RFC, often raw in practice
+            self._head += chunk
+            if len(self._head) < 2:
+                return
+            chunk, self._head = self._head, b""
+            wrapped = (chunk[0] * 256 + chunk[1]) % 31 == 0 and chunk[0] & 0x0F == 8
+            self._zlib = zlib.decompressobj(zlib.MAX_WBITS if wrapped else -zlib.MAX_WBITS)
+        pending = chunk
+        try:
+            while pending:
+                self._keep(self._zlib.decompress(pending, self._limit - self._size + 1))
+                pending = self._zlib.unconsumed_tail
+        except zlib.error as exc:
+            raise httpx.DecodingError(f"bad {self._coding} body: {exc}") from exc
+
+    def finish(self) -> bytes:
+        if self._head:  # a deflate body shorter than two bytes
+            raise httpx.DecodingError(f"bad {self._coding} body: truncated")
+        if self._zlib is not None:
+            try:
+                self._keep(self._zlib.flush(self._limit - self._size + 1))
+            except zlib.error as exc:
+                raise httpx.DecodingError(f"bad {self._coding} body: {exc}") from exc
+        return b"".join(self._parts)
 
 
 def _reject_constant(name: str) -> Any:
     raise ValueError(f"{name} is not valid JSON")
+
+
+def _finite_float(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):  # 1e400 parses as inf
+        raise ValueError(f"number out of range: {text[:20]}")
+    return value
 
 
 def json_depth_exceeds(value: Any, limit: int) -> bool:
@@ -425,7 +517,9 @@ def parse_json(timed: TimedResponse) -> Any:
     """Strict JSON: no NaN/Infinity, nesting at most :data:`MAX_JSON_DEPTH`."""
     try:
         # Bytes, not text: JSON must be UTF-8 (RFC 8259), so bad bytes are invalid.
-        value = json.loads(timed.response.content, parse_constant=_reject_constant)
+        value = json.loads(
+            timed.response.content, parse_constant=_reject_constant, parse_float=_finite_float
+        )
     except (ValueError, RecursionError) as exc:  # RecursionError: absurdly deep nesting
         snippet = timed.response.text[:80].replace("\n", " ")
         raise AdapterError(
@@ -444,6 +538,10 @@ def build_client(*, timeout_s: float, user_agent: str) -> httpx.AsyncClient:
     """Client that honours the usual proxy and CA environment variables."""
     return httpx.AsyncClient(
         timeout=httpx.Timeout(timeout_s),
-        headers={"user-agent": user_agent, "accept": "application/json"},
+        headers={
+            "user-agent": user_agent,
+            "accept": "application/json",
+            "accept-encoding": ACCEPTED_ENCODINGS,
+        },
         follow_redirects=False,
     )
