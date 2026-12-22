@@ -129,8 +129,6 @@ def cmd_run(args: argparse.Namespace) -> int:
     if args.repeats is not None:
         cfg = cfg.model_copy(update={"run": cfg.run.model_copy(update={"repeats": args.repeats})})
     out_dir = Path(args.out) if args.out else cfg.output_dir
-    if not out_dir.is_absolute() and not args.out:
-        out_dir = (args.config.parent / out_dir).resolve()
     loaded = load_dotenv()
     if loaded:
         say(f"loaded {len(loaded)} variable(s) from .env")
@@ -158,6 +156,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         alpha=cfg.run.alpha,
         confidence=cfg.run.confidence,
         min_pairs=cfg.run.min_pairs,
+        min_latency_effect_s=cfg.run.min_latency_effect_ms / 1000.0,
         bootstrap_resamples=cfg.run.bootstrap_resamples,
         seed=cfg.run.seed,
     )

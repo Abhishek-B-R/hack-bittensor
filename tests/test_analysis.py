@@ -139,3 +139,14 @@ def test_equal_estimates_explain_why_there_is_no_ranking() -> None:
     data = {"a": _series("a", 0.1), "b": _series("b", 0.1)}
     _, verdicts = analyse(data, SETTINGS)
     assert "same estimate" in verdicts[Metric.AVAILABILITY].reason
+
+
+def test_tiny_but_significant_latency_gap_is_a_tie() -> None:
+    data = {"a": _series("a", 0.100, n=60), "b": _series("b", 0.103, n=60)}
+    strict = AnalysisSettings(min_pairs=10, bootstrap_resamples=500, min_latency_effect_s=0.010)
+    loose = AnalysisSettings(min_pairs=10, bootstrap_resamples=500, min_latency_effect_s=0.0)
+    _, v_strict = analyse(data, strict)
+    _, v_loose = analyse(data, loose)
+    assert v_loose[Metric.LATENCY].ranking == ["a", "b"]
+    assert v_strict[Metric.LATENCY].ranking is None
+    assert "threshold" in v_strict[Metric.LATENCY].unresolved[0]

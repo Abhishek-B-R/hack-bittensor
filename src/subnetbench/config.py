@@ -26,6 +26,11 @@ class RunSettings(_Strict):
     alpha: float = Field(0.05, gt=0, lt=1)
     confidence: float = Field(0.95, gt=0, lt=1)
     min_pairs: int = Field(10, ge=2)
+    min_latency_effect_ms: float = Field(
+        10.0,
+        ge=0,
+        description="Latency differences smaller than this count as ties, even if significant.",
+    )
     bootstrap_resamples: int = Field(2000, ge=100, le=100_000)
     host_min_interval_s: float = Field(
         1.0,
@@ -100,7 +105,7 @@ def load_config(path: Path) -> BenchConfig:
         raise ConfigError(f"{path}: {exc}") from exc
     base = path.parent.resolve()
     suites = [s.model_copy(update={"tasks": _resolve(base, s.tasks)}) for s in cfg.suites]
-    return cfg.model_copy(update={"suites": suites})
+    return cfg.model_copy(update={"suites": suites, "output_dir": _resolve(base, cfg.output_dir)})
 
 
 def load_dotenv(path: Path = Path(".env")) -> list[str]:

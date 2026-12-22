@@ -373,6 +373,8 @@ def _methods(meta: Mapping[str, Any]) -> str:
         "<li>Quality: mean task score. Binary scores use exact McNemar, graded scores "
         "Wilcoxon.</li>"
         f"<li>All pairs of a metric are Holm-adjusted together at alpha = {a['alpha']}. "
+        "Latency differences under "
+        f"{a.get('min_latency_effect_s', 0) * 1000:g} ms count as ties even when significant. "
         "A ranking is printed only if every pair differs significantly in the order "
         f"shown, and pairs with fewer than {a['min_pairs']} shared items are never "
         "considered separated. There is no composite score.</li>"

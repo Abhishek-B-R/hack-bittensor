@@ -49,3 +49,9 @@ def test_dotenv_does_not_override(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert "SB_TEST_C" not in os.environ
     monkeypatch.delenv("SB_TEST_A")
     monkeypatch.delenv("SB_TEST_B")
+
+
+def test_paths_resolve_against_config_folder() -> None:
+    cfg = load_config(ROOT / "configs" / "bench.toml")
+    assert cfg.output_dir == ROOT / "reports" / "latest"
+    assert cfg.suites[0].tasks == ROOT / "tasks" / "bittensor_rpc.toml"

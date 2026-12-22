@@ -10,6 +10,7 @@ seed = 7
 alpha = 0.05
 confidence = 0.95
 min_pairs = 10
+min_latency_effect_ms = 10   # smaller latency gaps count as ties
 bootstrap_resamples = 2000
 host_min_interval_s = 1.0   # public Opentensor nodes allow about 1 request/s per IP
 
