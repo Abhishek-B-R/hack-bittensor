@@ -237,6 +237,12 @@ def format_p(p: float | None) -> str:
     return "< 1e-12" if p < 1e-12 else f"{p:.3g}"
 
 
+def holm_clause(p: float | None) -> str:
+    """``Holm p = 0.01`` or ``Holm p < 1e-12``."""
+    text = format_p(p)
+    return f"Holm p {text}" if text.startswith("<") else f"Holm p = {text}"
+
+
 def _ms(seconds: float) -> str:
     value = round(seconds * 1000)
     return f"{value + 0:d}"  # + 0 turns -0 into 0
@@ -250,17 +256,17 @@ def _describe(metric: Metric, comparison: Comparison) -> str:
     eff = comparison.effect
     lo, hi = sorted((sign * eff.low, sign * eff.high))
     est = sign * eff.estimate
-    p = format_p(comparison.p_adjusted)
+    p = holm_clause(comparison.p_adjusted)
     if metric is Metric.LATENCY:
         return (
             f"{winner} is faster than {loser}: median paired difference "
             f"{_ms(-est)} ms (95% CI {_ms(-hi)} to {_ms(-lo)} ms), "
-            f"Holm p = {p}, n = {comparison.n_items}"
+            f"{p}, n = {comparison.n_items}"
         )
     noun = "available" if metric is Metric.AVAILABILITY else "accurate"
     return (
         f"{winner} is more {noun} than {loser}: difference {est:+.3f} "
-        f"(95% CI {lo:+.3f} to {hi:+.3f}), Holm p = {p}, n = {comparison.n_items}"
+        f"(95% CI {lo:+.3f} to {hi:+.3f}), {p}, n = {comparison.n_items}"
     )
 
 
@@ -316,12 +322,12 @@ def compare(
             )
         elif c.better is None and c.p_adjusted is not None and c.p_adjusted < settings.alpha:
             problems.append(
-                f"{first} vs {second}: significant (Holm p = {format_p(c.p_adjusted)}) but "
+                f"{first} vs {second}: significant ({holm_clause(c.p_adjusted)}) but "
                 f"smaller than the {settings.min_latency_effect_s * 1000:g} ms threshold"
             )
         elif c.better != first:
             problems.append(
-                f"{first} vs {second}: not significant (Holm p = {format_p(c.p_adjusted)}, "
+                f"{first} vs {second}: not significant ({holm_clause(c.p_adjusted)}, "
                 f"n = {c.n_items})"
             )
     if problems:
