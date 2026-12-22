@@ -1,0 +1,2 @@
+# hack-bittensor
+Hackathon build
