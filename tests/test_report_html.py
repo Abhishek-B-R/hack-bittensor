@@ -70,3 +70,17 @@ def test_charts_ignore_non_numeric_values() -> None:
     report["suites"][0]["summaries"]["sn19-blockmachine.dynamic"]["latency_median_s"]["low"] = None
     html = render_html(report)
     assert "<b>x</b>" not in html
+
+
+def test_site_copies_match_committed_samples() -> None:
+    for name in ("sample", "sample-india"):
+        for f in ("report.html", "report.json"):
+            src = ROOT / "reports" / name / f
+            assert (ROOT / "site" / name / f).read_bytes() == src.read_bytes(), (name, f)
+
+
+def test_committed_sample_html_is_current_renderer_output() -> None:
+    for name in ("sample", "sample-india"):
+        report = json.loads((ROOT / "reports" / name / "report.json").read_text(encoding="utf-8"))
+        html = (ROOT / "reports" / name / "report.html").read_text(encoding="utf-8")
+        assert html == render_html(report), name

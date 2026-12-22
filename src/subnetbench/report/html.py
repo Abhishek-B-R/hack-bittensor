@@ -792,6 +792,7 @@ def render_html(report: Mapping[str, Any]) -> str:
         "<!doctype html><html lang=en><head><meta charset=utf-8>",
         '<meta name=viewport content="width=device-width, initial-scale=1">',
         '<meta name=color-scheme content="light dark">',
+        '<link rel=icon href="data:,">',
         "<title>subnetbench report</title>",
         f"<style>{_CSS}</style></head><body><div class=wrap>",
         "<div class=top><span class=brand>subnetbench</span><span>Bittensor subnet service "
