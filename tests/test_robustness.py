@@ -593,3 +593,102 @@ def test_duplicate_builtin_adapter_names_are_rejected(monkeypatch: pytest.Monkey
     monkeypatch.setattr(adapters, "_BUILTIN", (*adapters._BUILTIN, adapters._BUILTIN[0]))
     with pytest.raises(ConfigError, match="registered twice"):
         adapters.registry()
+
+
+def _chat_suite(tmp_path: Path, adapter: str, model: str) -> SuiteConfig:
+    tasks = tmp_path / "chat.toml"
+    tasks.write_text(
+        'name = "c"\nkind = "chat"\n[[task]]\nid = "a"\n'
+        'request = { prompt = "2+2?" }\nexpect = { kind = "number", value = 4 }\n'
+    )
+    targets = [TargetConfig(adapter=adapter, options={"model": model})]
+    return SuiteConfig(name="chat", tasks=tasks, repeats=2, targets=targets)
+
+
+def _run_chat(suite: SuiteConfig, handler: Any, **kw: Any) -> SuiteResult:
+    async def go() -> SuiteResult:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            http = Http(client, HostPacer(0, enabled=False), **kw)
+            return await run_suite(suite, RunSettings(warmup=0, host_min_interval_s=0), http)
+
+    return asyncio.run(go())
+
+
+def _engy(req: httpx.Request) -> httpx.Response:
+    if req.method == "GET":
+        return httpx.Response(200, json=ENGY_CATALOG)
+    body = {
+        "choices": [{"message": {"content": "4"}}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+    }
+    return httpx.Response(200, json=body)
+
+
+def test_skip_after_preparation_requests_replays_exactly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ENGY_API_KEY", "sk-engy-test-key")
+    suite = _chat_suite(tmp_path, "sn53_engy", "not-in-catalog")
+    rec = tmp_path / "rec"
+    recorded = _run_chat(suite, _engy, recorder=Recorder(rec))
+    monkeypatch.delenv("ENGY_API_KEY")
+    replayer = Replayer(rec)
+    replayed = _run_chat(suite, _engy, replayer=replayer)
+    assert recorded.targets[0].status == replayed.targets[0].status == "skipped"
+    assert recorded.targets[0].skip_reason == replayed.targets[0].skip_reason
+    assert recorded.targets[0].extra == replayed.targets[0].extra  # prices come back
+    assert replayer.remaining == 0
+
+
+def test_target_dropped_when_recorded_is_dropped_on_replay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A client-side failure (a wallet that cannot sign) does not recur in replay."""
+    from subnetbench.adapters import _openai
+
+    monkeypatch.setenv("ENGY_API_KEY", "sk-engy-test-key")
+    suite = _chat_suite(tmp_path, "sn53_engy", "m-1")
+    rec = tmp_path / "rec"
+    original = _openai.OpenAIChatAdapter._headers
+    calls = {"n": 0}
+
+    def flaky(self: Any, body: bytes) -> dict[str, str]:
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise RuntimeError("keyfile is locked")
+        return original(self, body)
+
+    monkeypatch.setattr(_openai.OpenAIChatAdapter, "_headers", flaky)
+    recorded = _run_chat(suite, _engy, recorder=Recorder(rec))
+    monkeypatch.setattr(_openai.OpenAIChatAdapter, "_headers", original)
+    replayer = Replayer(rec)
+    replayed = _run_chat(suite, _engy, replayer=replayer)
+    for res in (recorded, replayed):
+        assert res.targets[0].status == "skipped"
+        assert "keyfile is locked" in (res.targets[0].skip_reason or "")
+        assert res.observations == []
+    assert replayer.remaining == 0
+
+
+def test_suite_subset_replay_counts_only_selected_suites(tmp_path: Path) -> None:
+    rec = tmp_path / "recording.jsonl"
+    entry = {"method": "GET", "url": "u", "elapsed_s": 0.1, "status": 200, "body_b64": ""}
+    lines = [
+        {**entry, "scope": "a/t", "key": "GET u -"},
+        {**entry, "scope": "b/t", "key": "GET u -"},
+        {**entry, "scope": "b/t", "key": "GET u -"},
+    ]
+    rec.write_text("".join(json.dumps(x) + "\n" for x in lines))
+    replayer = Replayer(rec)
+    assert replayer.remaining == 3
+    assert replayer.remaining_in({"a"}) == 1
+    assert replayer.remaining_in({"b"}) == 2
+
+
+@pytest.mark.parametrize(
+    ("confidence", "label"), [(0.95, "95% CI"), (0.975, "97.5% CI"), (0.999, "99.9% CI")]
+)
+def test_interval_labels_keep_fractional_confidence(confidence: float, label: str) -> None:
+    from subnetbench.report.html import _ci_label
+
+    assert _ci_label({"analysis": {"confidence": confidence}}) == label
