@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import platform
 import subprocess
 from collections.abc import Sequence
@@ -19,18 +20,42 @@ SCHEMA = "subnetbench.report/1"
 
 
 def _git_commit() -> str | None:
+    """Commit of this source tree, only when running from a subnetbench checkout.
+
+    An installed copy can sit inside some other repository (for example a
+    virtualenv in another project); that repository's HEAD is not ours.
+    """
+    package_dir = Path(__file__).resolve().parent.parent
     try:
         out = subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"],
+            ["git", "rev-parse", "--show-toplevel", "--short", "HEAD"],
             capture_output=True,
             text=True,
             check=True,
             timeout=5,
-            cwd=Path(__file__).resolve().parent,
+            cwd=package_dir,
         )
     except (OSError, subprocess.SubprocessError):
         return None
-    return out.stdout.strip() or None
+    lines = out.stdout.split()
+    if len(lines) != 2:
+        return None
+    top, commit = Path(lines[0]), lines[1]
+    # src/subnetbench must belong to this repository's own project.
+    if package_dir != (top / "src" / "subnetbench").resolve():
+        return None
+    return commit or None
+
+
+def finite_json(value: Any) -> Any:
+    """Copy of JSON-like data with NaN and infinities replaced by ``None``."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {k: finite_json(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [finite_json(v) for v in value]
+    return value
 
 
 def _pkg_version(name: str) -> str | None:
@@ -142,6 +167,7 @@ def build_report(
                 "alpha": settings.alpha,
                 "confidence": settings.confidence,
                 "min_pairs": settings.min_pairs,
+                "min_tasks": settings.min_tasks,
                 "min_latency_effect_s": settings.min_latency_effect_s,
                 "bootstrap_resamples": settings.bootstrap_resamples,
                 "seed": settings.seed,

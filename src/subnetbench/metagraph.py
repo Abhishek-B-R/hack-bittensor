@@ -11,10 +11,12 @@ what a prospective miner competes against.
 from __future__ import annotations
 
 import logging
+import math
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from typing import Any, Protocol
+from urllib.parse import urlsplit, urlunsplit
 
 log = logging.getLogger(__name__)
 
@@ -90,9 +92,20 @@ def effective_number(values: Sequence[float]) -> float | None:
 
 
 def _rao(balance: Any) -> float:
-    """Balance objects expose ``.rao``; plain ints are already rao."""
+    """Balance objects expose ``.rao``; plain ints are already rao. Non-finite -> 0."""
     raw = getattr(balance, "rao", balance)
-    return float(raw) / _RAO
+    return _finite_or_zero(float(raw) / _RAO)
+
+
+def _finite_or_zero(value: float) -> float:
+    return value if math.isfinite(value) else 0.0
+
+
+def _finite_or_none(value: Any) -> float | None:
+    if value is None:
+        return None
+    result = float(value)
+    return result if math.isfinite(result) else None
 
 
 def summarise(mg: Any) -> MetagraphSummary:
@@ -100,7 +113,9 @@ def summarise(mg: Any) -> MetagraphSummary:
     neurons = list(mg.neurons)
     miners = [n for n in neurons if not n.validator_permit]
     validators = [n for n in neurons if n.validator_permit]
-    incentives = [max(0.0, float(n.incentive)) for n in miners]
+    # Chain data is trusted only so far: NaN or infinite values count as zero,
+    # so they cannot poison the concentration figures or the JSON report.
+    incentives = [max(0.0, _finite_or_zero(float(n.incentive))) for n in miners]
     stakes = [_rao(n.total_stake) for n in validators]
     identity = mg.identity if isinstance(mg.identity, dict) else {}
     raw = mg.raw if isinstance(getattr(mg, "raw", None), dict) else {}
@@ -117,7 +132,7 @@ def summarise(mg: Any) -> MetagraphSummary:
         miners=len(miners),
         miners_earning=sum(1 for x in incentives if x > 0),
         active=sum(1 for n in neurons if n.active),
-        price_tao_per_alpha=float(mg.price) if mg.price is not None else None,
+        price_tao_per_alpha=_finite_or_none(mg.price),
         tao_in_emission_per_block=_rao(tao_in) if isinstance(tao_in, int) else None,
         alpha_emitted_last_epoch=sum(_rao(n.emission) for n in neurons),
         incentive_gini=gini(incentives),
@@ -136,6 +151,21 @@ class MetagraphFailure:
     error: str
 
 
+def display_network(network: str) -> str:
+    """The network without credentials: drops ``user:pass@``, query and fragment.
+
+    Some RPC providers take an API key in the URL (for example
+    ``?authorization=...``); reports and terminal output must not carry it.
+    """
+    if "://" not in network:
+        return network
+    parts = urlsplit(network)
+    host = parts.hostname or ""
+    if parts.port is not None:
+        host = f"{host}:{parts.port}"
+    return urlunsplit((parts.scheme, host, parts.path, "", ""))
+
+
 def fetch_summaries(
     netuids: Sequence[int],
     network: str = "finney",
@@ -152,7 +182,9 @@ def fetch_summaries(
     try:
         subtensor = bt.Subtensor(network=network)
     except Exception as exc:  # unknown network, unreachable endpoint, ...
-        message = f"could not connect to {network}: {type(exc).__name__}: {exc}"[:300]
+        shown = display_network(network)
+        detail = str(exc).replace(network, shown)
+        message = f"could not connect to {shown}: {type(exc).__name__}: {detail}"[:300]
         return [], [MetagraphFailure(n, message) for n in netuids]
     try:
         for i, netuid in enumerate(netuids):
@@ -161,8 +193,9 @@ def fetch_summaries(
             try:
                 mg = subtensor.subnets.metagraph(netuid, commitments=False)
             except Exception as exc:  # SDK and transport errors vary; report them all
-                log.warning("metagraph %s failed: %s", netuid, exc)
-                failures.append(MetagraphFailure(netuid, f"{type(exc).__name__}: {exc}"[:300]))
+                detail = str(exc).replace(network, display_network(network))
+                log.warning("metagraph %s failed: %s", netuid, detail)
+                failures.append(MetagraphFailure(netuid, f"{type(exc).__name__}: {detail}"[:300]))
                 continue
             if mg is None:
                 failures.append(MetagraphFailure(netuid, "subnet does not exist"))
@@ -171,7 +204,9 @@ def fetch_summaries(
                 summaries.append(summarise(mg))
             except Exception as exc:  # unexpected SDK shapes must not lose the report
                 failures.append(
-                    MetagraphFailure(netuid, f"could not summarise: {type(exc).__name__}: {exc}")
+                    MetagraphFailure(
+                        netuid, f"could not summarise: {type(exc).__name__}: {exc}"[:300]
+                    )
                 )
                 continue
             say(f"  metagraph SN{netuid}: {summaries[-1].registered} neurons")
