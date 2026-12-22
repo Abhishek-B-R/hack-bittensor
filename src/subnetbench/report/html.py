@@ -96,6 +96,13 @@ def _verdict(metric: str, verdict: Mapping[str, Any], targets: Mapping[str, Any]
     else:
         parts.append(f'<div class="verdict none"><strong>{_e(title)}: no ranking</strong>')
         parts.append(f"<p class=muted>{_e(verdict['reason'])}</p>")
+        unresolved = verdict.get("unresolved_pairs") or []
+        if unresolved:
+            lis = "".join(f"<li>{_e(u)}</li>" for u in unresolved)
+            parts.append(
+                f"<details><summary>Unresolved pairs ({len(unresolved)})</summary>"
+                f"<ul>{lis}</ul></details>"
+            )
     supported = verdict.get("supported_statements") or []
     if supported:
         lis = "".join(f"<li>{_e(s)}</li>" for s in supported)
@@ -270,19 +277,25 @@ def _prices(rows: list[Mapping[str, Any]]) -> str:
             )
     intro = (
         "<h2>Published prices for models offered by two or more subnets</h2>"
+        f"<p>{len(rows)} models are listed by more than one subnet.</p>"
         "<p class=muted>From each subnet's open catalog during this run, in USD per 1M "
         "tokens. List prices only: no chat request was made, so delivered speed and "
         "quality at these prices are not measured here.</p>"
     )
-    return intro + _table(
-        [
-            ("Model", False),
-            ("Subnet service", False),
-            ("Catalog id", False),
-            ("Input", True),
-            ("Output", True),
-        ],
-        body,
+    return (
+        intro
+        + "<details><summary>Show price table</summary>"
+        + _table(
+            [
+                ("Model", False),
+                ("Subnet service", False),
+                ("Catalog id", False),
+                ("Input", True),
+                ("Output", True),
+            ],
+            body,
+        )
+        + "</details>"
     )
 
 

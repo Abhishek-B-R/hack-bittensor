@@ -77,7 +77,7 @@ def test_too_few_pairs_is_never_ranked() -> None:
     _, verdicts = analyse(data, SETTINGS)
     latency = verdicts[Metric.LATENCY]
     assert latency.ranking is None
-    assert "need 10" in latency.reason
+    assert "need 10" in latency.unresolved[0]
     assert latency.comparisons[0].test is None
 
 
@@ -133,3 +133,9 @@ def test_summary_handles_target_that_always_failed() -> None:
     assert verdicts[Metric.AVAILABILITY].ranking == ["alive", "dead"]
     # Latency needs two targets with data, so no verdict there.
     assert verdicts[Metric.LATENCY].ranking is None
+
+
+def test_equal_estimates_explain_why_there_is_no_ranking() -> None:
+    data = {"a": _series("a", 0.1), "b": _series("b", 0.1)}
+    _, verdicts = analyse(data, SETTINGS)
+    assert "same estimate" in verdicts[Metric.AVAILABILITY].reason
