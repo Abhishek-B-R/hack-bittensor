@@ -116,9 +116,11 @@ What the sample run found (one vantage point, 2026-12-22):
   adds no independent evidence: exact McNemar when every task mean is 0 or
   1, Wilcoxon otherwise, at least `min_tasks` shared tasks.
 * **Cost**: $0 on free tiers; for chat, an estimate from the reported token
-  usage at the catalog's list price (cache discounts and per-request fees
-  are not modelled). A total is shown only when every answered attempt has
-  a known cost; otherwise the report says how many it covers.
+  usage at the catalog's list price (published retail where a gateway also
+  quotes a cheaper route; cache discounts and per-request fees are not
+  modelled). A total is shown only when every answered attempt has a known
+  cost; otherwise the report says how many it covers. A paid warm-up
+  request is not analysed, but its cost is reported (`warmup_cost_usd`).
 * **Ranking rule**: all pairs of a metric are Holm-adjusted together. A
   ranking is printed only if every pair differs significantly in the order
   shown, has at least `min_pairs` shared items, and, for latency, differs by
@@ -204,7 +206,10 @@ pytest && ruff check src tests && mypy
 * Catalog benchmarks measure the free endpoints, not the paid commodity.
 * Quality scoring is automatic and deliberately narrow (known answers,
   consensus, contract shape). It is not a capability benchmark.
-* Lite nodes keep about 300 blocks; tasks that need history are labelled.
+* Lite nodes keep only recent state (about 300 blocks), so the task set
+  asks no historical state queries. Block hashes are kept by every node,
+  which is why the block 5,000,000 task separates the keyless SN19 tier
+  (limited to recent blocks) and not the lite node.
 * Replay must use the config the recording was made with. A replay that
   asks for an exchange the recording does not have stops with an error
   instead of reporting an outage.

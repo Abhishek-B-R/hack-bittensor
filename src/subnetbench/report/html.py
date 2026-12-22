@@ -133,7 +133,7 @@ def _verdict(metric: str, verdict: Mapping[str, Any], targets: Mapping[str, Any]
     return "".join(parts)
 
 
-def _pairwise(verdicts: Mapping[str, Any], targets: Mapping[str, Any]) -> str:
+def _pairwise(verdicts: Mapping[str, Any], targets: Mapping[str, Any], ci: str) -> str:
     rows = []
     for metric, v in verdicts.items():
         for c in v.get("comparisons", []):
@@ -168,7 +168,7 @@ def _pairwise(verdicts: Mapping[str, Any], targets: Mapping[str, Any]) -> str:
             ("Test", False),
             ("p", True),
             ("Holm p", True),
-            ("Effect A - B [95% CI]", True),
+            (f"Effect A - B [{ci}]", True),
             ("Better", False),
         ],
         rows,
@@ -221,7 +221,7 @@ def _error_details(suite: Mapping[str, Any], targets: Mapping[str, Any]) -> str:
     return f"<details><summary>Errors ({sum(seen.values())})</summary>{table}</details>"
 
 
-def _suite(suite: Mapping[str, Any]) -> str:
+def _suite(suite: Mapping[str, Any], ci: str) -> str:
     targets = {t["target_id"]: t for t in suite["targets"]}
     ran = [t["target_id"] for t in suite["targets"] if t["status"] == "ran"]
     out = [f"<h2>Suite: {_e(suite['name'])} <span class=muted>({_e(suite['kind'])})</span></h2>"]
@@ -258,10 +258,10 @@ def _suite(suite: Mapping[str, Any]) -> str:
                 ("Target", False),
                 ("Subnet", False),
                 ("Attempts", True),
-                ("Availability [95% CI]", True),
-                ("Median latency ms [95% CI]", True),
+                (f"Availability [{ci}]", True),
+                (f"Median latency ms [{ci}]", True),
                 ("p90 ms", True),
-                ("Quality [95% CI]", True),
+                (f"Quality [{ci}]", True),
                 ("Cost per attempt", False),
                 ("Errors", False),
             ],
@@ -276,7 +276,7 @@ def _suite(suite: Mapping[str, Any]) -> str:
     for metric in ("availability", "latency", "quality"):
         if metric in suite["verdicts"]:
             out.append(_verdict(metric, suite["verdicts"][metric], targets))
-    out.append(_pairwise(suite["verdicts"], targets))
+    out.append(_pairwise(suite["verdicts"], targets, ci))
     if ran:
         out.append("<h3>Correctness by task</h3>")
         out.append(_task_matrix(suite, targets, ran))
@@ -284,7 +284,14 @@ def _suite(suite: Mapping[str, Any]) -> str:
     return "".join(out)
 
 
-def _prices(rows: list[Mapping[str, Any]]) -> str:
+def _ci_label(meta: Mapping[str, Any]) -> str:
+    """``95% CI``, from the analysis settings the report was made with."""
+    analysis = meta.get("analysis")
+    confidence = analysis.get("confidence") if isinstance(analysis, Mapping) else None
+    return f"{_fmt(confidence, '.0%')} CI" if confidence is not None else "CI"
+
+
+def _prices(rows: list[Mapping[str, Any]], chat_ran: bool) -> str:
     if not rows:
         return ""
     body = []
@@ -303,8 +310,13 @@ def _prices(rows: list[Mapping[str, Any]]) -> str:
         "<h2>Published prices for models offered by two or more subnets</h2>"
         f"<p>{len(rows)} models are listed by more than one subnet.</p>"
         "<p class=muted>From each subnet's open catalog during this run, in USD per 1M "
-        "tokens. List prices only: no chat request was made, so delivered speed and "
-        "quality at these prices are not measured here.</p>"
+        "tokens. List prices only"
+        + (
+            "; the chat suite above measures delivered speed and quality for the models it ran.</p>"
+            if chat_ran
+            else ": no chat request was made, so delivered speed and quality at these "
+            "prices are not measured here.</p>"
+        )
     )
     return (
         intro
@@ -442,8 +454,13 @@ def render_html(report: Mapping[str, Any]) -> str:
         banner,
         f"<ul>{notes}</ul>" if notes else "",
     ]
-    parts.extend(_suite(s) for s in report["suites"])
-    parts.append(_prices(report.get("price_comparison") or []))
+    ci = _ci_label(meta)
+    parts.extend(_suite(s, ci) for s in report["suites"])
+    chat_ran = any(
+        s.get("kind") == "chat" and any(t.get("status") == "ran" for t in s.get("targets", []))
+        for s in report["suites"]
+    )
+    parts.append(_prices(report.get("price_comparison") or [], chat_ran))
     parts.append(_metagraph(report.get("metagraph") or {}))
     if report["suites"]:
         parts.append(_methods(meta))

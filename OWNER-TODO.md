@@ -52,9 +52,10 @@ across four inference subnets (SN64, SN53, SN28, SN23) is built in and runs
 when an API key or a gamma-funded hotkey is supplied. Each subnet is one
 adapter file; there is a guide for writing new ones.
 
-In the committed sample run, SN19's nearest gateway answered about 60 ms
+In the committed sample run, SN19's nearest gateway answered about 80 ms
 faster than the Opentensor nodes, but its keyless tier failed every
-historical-block query; the report shows both, and declines a full ranking.
+historical-block query and was rate limited on some calls; the report shows
+all of it, and declines a full ranking.
 
 **How it uses Bittensor**
 
