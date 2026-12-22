@@ -14,8 +14,30 @@ deadlines". Submit it now with the repository link and the sample report:
   core functionality, repository and documentation. All of these exist in
   this repo; reuse the text in section 1.
 
-Checkpoint #1 (Project Proposal, closed Dec 9) was missed. Ask the organisers
-about it (section 3).
+Checkpoint #1 (Project Proposal, closed Dec 9) was missed. What the rules say
+(HackQuest page read 2026-12-22): the checkpoints are not in the "Submission
+Requirements", not in any judging criteria, and nothing says a missed one
+disqualifies a team. The only stated disqualification reasons in the platform
+are "Not deployed on designated ecosystem", "Does not fit any prize tracks" and
+"Incomplete project". Registration and Submission both show "Live" until Jan 19
+2027 15:59 UTC (23:59 UTC+8), so late entrants can still register and submit.
+The page does say checkpoints "must be submitted via Typeform before their
+respective deadlines", so ask the organisers (section 3) and submit
+Checkpoint #2 now. Dec 25 23:59 UTC+8 is Dec 25, 9:29 PM IST.
+
+Live site: https://subnetbench.abhishekbr.workers.dev (sample reports, no
+install). Redeploy after changing `site/`, from the repo root, with the
+Cloudflare profile for abhishek.br.work@gmail.com:
+
+```bash
+npx wrangler auth activate abhishek-br-work
+npx wrangler whoami   # must show abhishek.br.work@gmail.com
+npx wrangler deploy --name subnetbench --assets site --compatibility-date 2026-12-01
+```
+
+To refresh the site after a new sample run, copy
+`reports/sample/report.{html,json}` (and `sample-india`) into `site/`; a test
+fails if they drift apart.
 
 ## 1. HackQuest submission fields (paste-ready)
 
@@ -77,9 +99,15 @@ https://github.com/Abhishek-B-R/hack-bittensor
 
 `pip install -e .` then `subnetbench run`. See README.
 
+**Live demo**
+
+https://subnetbench.abhishekbr.workers.dev
+
 **Demo video**
 
 Record using the script in section 2, upload (YouTube unlisted or Loom), paste the link.
+The rules ask only for a "demo video or live product walkthrough" and state
+no length limit; keep it under three minutes.
 
 **Pitch / go-to-market summary**
 
@@ -94,7 +122,7 @@ during it.
 
 Solo (fill in your HackQuest profile).
 
-## 2. Demo video script (about 3 minutes)
+## 2. Demo video script (under 3 minutes)
 
 1. **0:00 Problem (20 s).** "Picking a subnet service today means trusting
    dashboards about emissions, or a benchmark with five calls and a winner.
@@ -107,7 +135,9 @@ Solo (fill in your HackQuest profile).
 3. **0:50 Results in the terminal (20 s).** Medians and quality per target;
    then the line "latency: no ranking supported by the data". Say why that
    is a feature.
-4. **1:10 HTML report (60 s).** Open `reports/sample/report.html`.
+4. **1:10 HTML report (60 s).** Open the live site, then the sample report
+   (also `reports/sample/report.html`). Start on "What the data supports" and
+   "Why there is no ranking here", then the latency distribution chart.
    * RPC table: SN19's nearest gateway about 70 ms faster than the
      Opentensor nodes, its EU gateway far slower in this run, with CIs.
    * Correctness by task: SN19 keyless fails `historical-block-hash`
@@ -118,6 +148,8 @@ Solo (fill in your HackQuest profile).
    * Supported statements with Holm p-values.
    * Price table: 24 models offered by two or more subnets.
    * Metagraph: SN23 pays one miner, SN22 spreads incentive over 244.
+   * Second report (laptop in India): same code, RPC medians 760 to 1001 ms,
+     SN19 not faster. "Latency belongs to a vantage point."
 5. **2:10 Extensibility (30 s).** Show `btcli service show --netuid 19`,
    then `src/subnetbench/adapters/sn19_blockmachine.py` and
    `docs/ADAPTERS.md`: one file per subnet.
@@ -147,6 +179,8 @@ Send in the hackathon Discord or the HackQuest contact channel:
   Only then consider claiming the Build with Bittensor Subnets multi-subnet
   bonus.
 * Re-run `subnetbench run --out reports/sample` close to the deadline if you
-  want fresher numbers, and update the figures quoted in the README and in
-  section 1 above.
+  want fresher numbers (run it from a cloud machine; from a home connection
+  it takes up to 15 minutes and the latencies differ), update the figures
+  quoted in the README and in section 1 above, copy the report into `site/`
+  and redeploy (section 0).
 * Record and upload the demo video; paste the link.
