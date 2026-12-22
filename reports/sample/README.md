@@ -11,3 +11,7 @@ that run. Latency reflects that machine's network location only.
 
 The chat suite is not in this report: it needs paid credentials that were not
 available (see the main README).
+
+A second real run from a different network is in
+[../sample-india/](../sample-india/). The two disagree on latency, which is
+the point: latency belongs to a vantage point.

@@ -1,5 +1,50 @@
 # subnetbench
 
+**Which Bittensor subnet service is actually faster, cheaper or more correct,
+and does the data really say so?** subnetbench sends the same task set to
+several subnet services and reports availability, latency, cost and a
+quality score for each, with confidence intervals and paired statistical
+tests. When the data cannot support a ranking, it prints none and shows what
+it can defend instead.
+
+**Live sample report: https://subnetbench.abhishekbr.workers.dev**
+(real runs, nothing to install; the same files are in [reports/](reports/))
+
+![The subnetbench report: verdict area, subnet cards and latency distributions](docs/report-desktop.png)
+
+## The honest finding
+
+The same code and config, run twice on 2026-12-22 from two places, gave two
+different stories. From a cloud machine, SN19's nearest gateway answered in a
+median 64 ms against about 135 ms for the public Opentensor nodes, a paired
+difference of about 70 ms. From a laptop in India
+([second sample](reports/sample-india/report.html)) every RPC target's
+median was 760 to 1001 ms, SN19 was not faster, and the only supported latency
+statements were two Opentensor-faster-than-SN19 pairs. In both runs the
+report declined a full ranking, and in both it showed that SN19's keyless
+tier fails the block 5,000,000 query (one task in eight) while staying
+"available". A benchmark that crowns a winner from one vantage point would
+have been wrong in one of those runs. This one says what each run supports.
+
+## Two minutes, nothing to run
+
+1. Open the [live sample report](https://subnetbench.abhishekbr.workers.dev/sample/report).
+   The first screen says what the data does and does not support.
+2. Scroll to "Latency distribution": every request is a dot, with the
+   median and its bootstrap interval, so you see spread and not just a mean.
+3. Open the [laptop-in-India report](https://subnetbench.abhishekbr.workers.dev/sample-india/report)
+   and compare the two verdicts.
+4. Skim [docs/ADAPTERS.md](docs/ADAPTERS.md): a new subnet is one small file.
+
+## Pre-existing work
+
+None. This repository was created for the 2026 Bittensor Global Hackathon
+(Developer Tools & Infrastructure track, "Performance evaluation: benchmark
+latency, accuracy, throughput, and cost across miners and subnets") and all
+code in it was written during the hackathon.
+
+---
+
 **Fallback mode notice.** Fewer than three Bittensor subnets do real work
 for free: on 2026-12-22 only **SN19** (blockmachine RPC) served its actual
 commodity without payment. No subnet offers free inference; every chat or
@@ -13,17 +58,10 @@ implemented and turns on when you add credentials. Details and sources:
 
 ---
 
-subnetbench sends the same task set to several Bittensor subnet services and
-reports **availability, latency, cost and a quality score** for each, with
-paired statistical tests and confidence intervals. It **refuses to print a
-ranking the data does not support**. It also summarises each subnet's public
-metagraph (validators, miners, emissions, incentive concentration). Output
-is a static HTML report and a JSON file.
-
-Hackathon entry for the **Developer Tools & Infrastructure** track of the
-2026 Bittensor Global Hackathon ("Performance evaluation: benchmark latency,
-accuracy, throughput, and cost across miners and subnets"). All code in this
-repository was written during the hackathon.
+subnetbench also summarises each subnet's public metagraph (validators,
+miners, emissions, incentive concentration). Output is a single static HTML
+report (no scripts, no external assets, light and dark, prints cleanly) and a
+JSON file.
 
 ## Install
 
@@ -45,10 +83,12 @@ installed package.
 subnetbench run
 ```
 
-No TAO, wallet, key or account is needed. It takes three to four minutes,
-prints a summary and writes `reports/latest/report.html` and
-`reports/latest/report.json`. A committed example from a real run is in
-[reports/sample/](reports/sample/report.html).
+No TAO, wallet, key or account is needed. It takes about four minutes from a
+cloud machine and up to roughly fifteen from a slow or distant connection
+(requests to one host are spaced one second apart), prints a summary and writes `reports/latest/report.html` and
+`reports/latest/report.json`. Committed examples from real runs are in
+[reports/sample/](reports/sample/report.html) and
+[reports/sample-india/](reports/sample-india/report.html).
 
 Other commands:
 
@@ -92,6 +132,11 @@ What the sample run found (one vantage point, 2026-12-22):
   gateway at 130 ms, and at about 18 ms slower than the Opentensor nodes.
   That is why the report gives intervals and why conclusions should rest
   on repeated runs.
+* From another vantage point the picture changes (see "The honest finding"
+  above): in the [laptop-in-India run](reports/sample-india/report.html)
+  the RPC medians were 760 to 1001 ms, one lite-node request timed out
+  (95 of 96), and the supported latency statements were two pairs where the
+  Opentensor entrypoint beat SN19's EU and US East gateways.
 * 24 models are listed by two or more inference subnets, with published
   prices side by side.
 * Incentive is highly concentrated on most of these subnets: SN23 pays one
@@ -129,6 +174,17 @@ What the sample run found (one vantage point, 2026-12-22):
 
 The statistics module is dependency-free and tested against SciPy and
 statsmodels reference values (`tests/test_stats.py`).
+
+## Turn on the full chat benchmark
+
+1. `cp .env.example .env` and fill in one of: `CHUTES_API_KEY` (SN64),
+   `ENGY_API_KEY` (SN53), or a local wallet name for btauth (SN28, SN23).
+2. `subnetbench run -c configs/chat.toml`. Targets without credentials are
+   reported as skipped, never as failures, so a partial `.env` still works.
+3. Open `reports/latest/report.html`. The chat suite adds an estimated cost per
+   request (reported token usage at list price) and a per-task quality score
+   for the same prompts on each subnet. The requests are billed by those
+   services (an API key) or spend gamma (btauth), which costs TAO.
 
 ## Credentials for the chat suite
 
