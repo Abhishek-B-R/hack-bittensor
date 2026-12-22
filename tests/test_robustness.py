@@ -7,6 +7,7 @@ import base64
 import gzip
 import json
 import math
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,15 @@ from subnetbench.adapters._openai import OpenAIChatAdapter
 from subnetbench.analysis import AnalysisSettings, Metric, analyse
 from subnetbench.cli import _plain, main
 from subnetbench.config import ConfigError, RunSettings, SuiteConfig, TargetConfig
-from subnetbench.http import HostPacer, Http, Recorder, Replayer
+from subnetbench.http import (
+    HostPacer,
+    Http,
+    Recorder,
+    Replayer,
+    ResponseRejected,
+    ResponseTooLarge,
+    _BoundedDecoder,
+)
 from subnetbench.metagraph import display_network, summarise
 from subnetbench.report import finite_json
 from subnetbench.results import ErrorKind, Observation
@@ -269,7 +278,9 @@ def test_report_json_is_always_strict() -> None:
 def test_network_url_credentials_are_hidden() -> None:
     assert display_network("finney") == "finney"
     shown = display_network("wss://user:pw@rpc.example.io:443/ws?authorization=bm_SECRET#x")
-    assert shown == "wss://rpc.example.io:443/ws"
+    assert shown == "wss://rpc.example.io:443/..."
+    assert display_network("ws://[::1]:9944") == "ws://[::1]:9944"
+    assert display_network("ws://host:99999") == "<invalid network URL>"
 
 
 def test_terminal_output_drops_control_characters() -> None:
@@ -315,3 +326,85 @@ def test_ctrl_c_writes_a_partial_report(tmp_path: Path, monkeypatch: pytest.Monk
     assert any("Interrupted" in n for n in report["meta"]["notes"])
     attempts = sum(s["attempts"] for s in report["suites"][0]["summaries"].values())
     assert 0 < attempts < 12
+
+
+def _decode(encoding: str, raw: bytes, limit: int, step: int = 65536) -> bytes:
+    decoder = _BoundedDecoder(encoding, limit)
+    for i in range(0, len(raw), step):
+        decoder.feed(raw[i : i + step])
+    return decoder.finish()
+
+
+def test_decoder_caps_output_of_a_compression_bomb() -> None:
+    bomb = gzip.compress(b"0" * (64 << 20))  # 64 MB decoded from ~64 KB
+    with pytest.raises(ResponseTooLarge):
+        _decode("gzip", bomb, 1 << 20)
+
+
+@pytest.mark.parametrize("encoding", ["gzip, gzip", "br", "zstd"])
+def test_decoder_rejects_stacked_or_unknown_encodings(encoding: str) -> None:
+    with pytest.raises(ResponseRejected):
+        _BoundedDecoder(encoding, 1 << 20)
+
+
+@pytest.mark.parametrize(
+    ("encoding", "raw"),
+    [
+        ("gzip", gzip.compress(b"hello")),
+        ("deflate", zlib.compress(b"hello")),
+        ("deflate", zlib.compress(b"hello")[2:-4]),  # raw deflate, as many servers send
+        ("identity", b"hello"),
+        ("", b"hello"),
+    ],
+)
+@pytest.mark.parametrize("step", [1, 3, 4096])
+def test_decoder_round_trips_any_chunking(encoding: str, raw: bytes, step: int) -> None:
+    assert _decode(encoding, raw, 100, step) == b"hello"
+
+
+def test_out_of_range_numbers_are_invalid_json(tmp_path: Path) -> None:
+    body = '{"jsonrpc":"2.0","id":1,"result":1e400}'
+    obs = _one(_run(_suite(tmp_path, "lite"), lambda r: httpx.Response(200, text=body)))
+    assert obs.error_kind is ErrorKind.INVALID_RESPONSE
+
+
+def test_objects_and_arrays_never_compare_equal() -> None:
+    equals = Expectation(kind="equals", value={"a": 1}, field="x")
+    assert score(equals, {"x": [["a", 1]]}) == 0.0
+    assert score(equals, {"x": {"a": 1.0}}) == 1.0
+    fake_bool = Expectation(kind="equals", value=True, field="x")
+    assert score(fake_bool, {"x": ["bool", True]}) == 0.0
+
+
+def test_replay_with_changed_tasks_is_an_error(tmp_path: Path) -> None:
+    ok = httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": "Bittensor"})
+    rec = tmp_path / "rec"
+    _run(_suite(tmp_path, "lite"), lambda r: ok, recorder=Recorder(rec))
+    changed = _suite(tmp_path, "lite")
+    changed.tasks.write_text(CHAIN.replace("system_chain", "system_name"))
+    with pytest.raises(ConfigError, match="does not match"):
+        _run(changed, lambda r: ok, replayer=Replayer(rec))
+
+
+def test_invalid_network_url_is_a_config_error() -> None:
+    from subnetbench.config import MetagraphConfig
+
+    with pytest.raises(ValueError, match="network URL"):
+        MetagraphConfig(network="ws://127.0.0.1:99999")
+
+
+def test_escaped_forms_of_a_key_are_redacted() -> None:
+    http = Http(httpx.AsyncClient(), HostPacer(0))
+    key = 'ab/cd+ef=gh"ij'
+    http.register_secret(key)
+    for form in (key, 'ab/cd+ef=gh\\"ij', "ab%2Fcd%2Bef%3Dgh%22ij"):
+        assert http.scrub(f"echo {form} end") == "echo <redacted> end"
+
+
+def test_single_use_signatures_are_not_accumulated() -> None:
+    http = Http(httpx.AsyncClient(), HostPacer(0))
+    for i in range(100):
+        http._register_headers({"X-Bittensor-Signature": f"sig-{i:08d}-xxxxxxxx"})
+    http._register_headers({"Authorization": "Bearer sk-live-12345678"})
+    assert "sk-live-12345678" in http._secrets
+    assert not any(s.startswith("sig-") for s in http._secrets)
