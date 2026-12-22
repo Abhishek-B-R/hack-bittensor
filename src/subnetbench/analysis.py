@@ -62,6 +62,8 @@ class AnalysisSettings:
     alpha: float = 0.05
     confidence: float = 0.95
     min_pairs: int = 10
+    #: Quality is compared per task; pairs sharing fewer tasks are not tested.
+    min_tasks: int = 5
     min_latency_effect_s: float = 0.010
     bootstrap_resamples: int = 2000
     seed: int = 0
@@ -77,9 +79,13 @@ class TargetSummary:
     latency_p90_s: float | None
     quality_mean: Interval | None
     scored: int
+    #: Sum over answered attempts; ``None`` unless every answered attempt has a cost.
     cost_usd_total: float | None
+    #: Mean over the answered attempts whose cost is known.
     cost_usd_per_attempt: float | None
     errors: dict[str, int]
+    #: Answered attempts with a known cost (equal to ``available`` when complete).
+    cost_known_attempts: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         def iv(x: Interval | None) -> dict[str, float] | None:
@@ -96,6 +102,7 @@ class TargetSummary:
             "scored": self.scored,
             "cost_usd_total": self.cost_usd_total,
             "cost_usd_per_attempt": self.cost_usd_per_attempt,
+            "cost_known_attempts": self.cost_known_attempts,
             "errors": dict(self.errors),
         }
 
@@ -170,7 +177,12 @@ def summarise(
     ok = [o for o in observations if o.available]
     latencies = [o.latency_s for o in ok if o.latency_s is not None]
     scores = [o.score for o in observations if o.score is not None]
-    costs = [o.cost_usd for o in observations if o.cost_usd is not None]
+    task_scores = _task_means([(o.task_id, o.score) for o in observations if o.score is not None])
+    # Only answered attempts cost money; a failed attempt has no cost to know.
+    costs = [o.cost_usd for o in ok if o.cost_usd is not None]
+    # A total that silently skips attempts with unknown cost would understate
+    # it (a service could look cheap by omitting usage), so it needs them all.
+    cost_complete = bool(costs) and len(costs) == len(ok)
     errors: dict[str, int] = {}
     for o in observations:
         if o.error_kind is not None:
@@ -184,11 +196,13 @@ def summarise(
         ),
         latency_median_s=(_bootstrap(latencies, median, settings) if latencies else None),
         latency_p90_s=quantile(latencies, 0.9) if latencies else None,
-        quality_mean=_bootstrap(scores, mean, settings) if scores else None,
+        # Resampled over tasks, not attempts (see _paired for why).
+        quality_mean=_bootstrap(task_scores, mean, settings) if task_scores else None,
         scored=len(scores),
-        cost_usd_total=sum(costs) if costs else None,
+        cost_usd_total=sum(costs) if cost_complete else None,
         cost_usd_per_attempt=(sum(costs) / len(costs)) if costs else None,
         errors=errors,
+        cost_known_attempts=len(costs),
     )
 
 
@@ -200,10 +214,27 @@ def _point(summary: TargetSummary, metric: Metric) -> float | None:
     return summary.quality_mean.estimate if summary.quality_mean else None
 
 
+def _task_means(scored: Sequence[tuple[str, float]]) -> list[float]:
+    """Mean score per task, in first-seen task order."""
+    sums: dict[str, list[float]] = {}
+    for task_id, value in scored:
+        sums.setdefault(task_id, []).append(value)
+    return [mean(v) for v in sums.values()]
+
+
 def _paired(
     metric: Metric, obs_a: Sequence[Observation], obs_b: Sequence[Observation]
 ) -> list[tuple[float, float]]:
-    """Values of both targets on the items they share, for one metric."""
+    """Values of both targets on the units they share, for one metric.
+
+    Latency and availability pair per item (task and round): rounds sample
+    the service at different times. Quality pairs per task, averaging the
+    shared rounds: a task's expected answer is fixed, so repeating it adds no
+    independent evidence about correctness, and counting rounds as separate
+    pairs would overstate n and understate p.
+    """
+    if metric is Metric.QUALITY:
+        return _paired_by_task(obs_a, obs_b)
     by_item_b = {o.item: o for o in obs_b}
     pairs: list[tuple[float, float]] = []
     for oa in obs_a:
@@ -214,11 +245,21 @@ def _paired(
             la, lb = oa.latency_s, ob.latency_s
             if oa.available and ob.available and la is not None and lb is not None:
                 pairs.append((la, lb))
-        elif metric is Metric.AVAILABILITY:
+        else:
             pairs.append((float(oa.available), float(ob.available)))
-        elif oa.score is not None and ob.score is not None:
-            pairs.append((oa.score, ob.score))
     return pairs
+
+
+def _paired_by_task(
+    obs_a: Sequence[Observation], obs_b: Sequence[Observation]
+) -> list[tuple[float, float]]:
+    by_item_b = {o.item: o for o in obs_b}
+    per_task: dict[str, list[tuple[float, float]]] = {}
+    for oa in obs_a:
+        ob = by_item_b.get(oa.item)
+        if ob is not None and oa.score is not None and ob.score is not None:
+            per_task.setdefault(oa.task_id, []).append((oa.score, ob.score))
+    return [(mean([a for a, _ in rows]), mean([b for _, b in rows])) for rows in per_task.values()]
 
 
 def _is_binary(values: Sequence[float]) -> bool:
@@ -303,17 +344,30 @@ def _describe(metric: Metric, comparison: Comparison) -> str:
     lo, hi = sorted((sign * eff.low, sign * eff.high))
     est = sign * eff.estimate
     p = holm_clause(comparison.p_adjusted)
+    n = _n_text(metric, comparison.n_items)
     if metric is Metric.LATENCY:
         return (
             f"{winner} is faster than {loser}: median paired difference "
             f"{_ms(-est)} ms ({eff.confidence:.0%} CI {_ms(-hi)} to {_ms(-lo)} ms), "
-            f"{p}, n = {comparison.n_items}"
+            f"{p}, {n}"
         )
-    noun = "available" if metric is Metric.AVAILABILITY else "accurate"
+    if metric is Metric.AVAILABILITY:
+        return (
+            f"{winner} is more available than {loser}: difference {est:+.3f} "
+            f"({eff.confidence:.0%} CI {lo:+.3f} to {hi:+.3f}), {p}, {n}"
+        )
     return (
-        f"{winner} is more {noun} than {loser}: difference {est:+.3f} "
-        f"({eff.confidence:.0%} CI {lo:+.3f} to {hi:+.3f}), {p}, n = {comparison.n_items}"
+        f"{winner} is more accurate than {loser}: mean per-task difference {est:+.3f} "
+        f"({eff.confidence:.0%} CI {lo:+.3f} to {hi:+.3f}), {p}, {n}"
     )
+
+
+def _n_text(metric: Metric, n: int) -> str:
+    return f"n = {n} tasks" if metric is Metric.QUALITY else f"n = {n}"
+
+
+def _minimum(metric: Metric, settings: AnalysisSettings) -> int:
+    return settings.min_tasks if metric is Metric.QUALITY else settings.min_pairs
 
 
 def compare(
@@ -331,7 +385,7 @@ def compare(
     raw: list[tuple[str, str, list[tuple[float, float]], TestResult | None]] = []
     for a, b in itertools.combinations(ids, 2):
         pairs = _paired(metric, observations[a], observations[b])
-        test = _test(metric, pairs) if len(pairs) >= settings.min_pairs else None
+        test = _test(metric, pairs) if len(pairs) >= _minimum(metric, settings) else None
         raw.append((a, b, pairs, test))
 
     tested = [i for i, r in enumerate(raw) if r[3] is not None]
@@ -367,11 +421,13 @@ def compare(
     for c in comparisons:
         first, second = sorted((c.a, c.b), key=position.__getitem__)
         pair = f"{first} vs {second}"
+        units = "shared tasks" if metric is Metric.QUALITY else "paired items"
         if c.status == PairStatus.NOT_TESTED:
-            problems.append(f"{pair}: only {c.n_items} paired items (need {settings.min_pairs})")
+            problems.append(f"{pair}: only {c.n_items} {units} (need {_minimum(metric, settings)})")
         elif c.status == PairStatus.NOT_SIGNIFICANT:
             problems.append(
-                f"{pair}: not significant ({holm_clause(c.p_adjusted)}, n = {c.n_items})"
+                f"{pair}: not significant ({holm_clause(c.p_adjusted)}, "
+                f"{_n_text(metric, c.n_items)})"
             )
         elif c.status == PairStatus.BELOW_THRESHOLD:
             problems.append(
@@ -379,29 +435,37 @@ def compare(
                 f"{settings.min_latency_effect_s * 1000:g} {unit} smallest effect of interest"
             )
         elif c.status == PairStatus.INCONSISTENT:
-            problems.append(
-                f"{pair}: significant ({holm_clause(c.p_adjusted)}) but the effect estimate "
-                "or its interval does not agree with the direction of the test"
-            )
+            what = "median" if metric is Metric.LATENCY else "mean"
+            if c.effect is not None and c.effect.estimate == 0:
+                detail = f"the {what} paired difference is 0 (many tied items)"
+            else:
+                detail = (
+                    f"the {what} paired difference or its interval does not agree with "
+                    "the direction of the test"
+                )
+            problems.append(f"{pair}: significant ({holm_clause(c.p_adjusted)}) but {detail}")
         elif c.better != first:
             problems.append(
                 f"{pair}: {c.better} is better on paired items, against the order of the "
                 "per-target estimates"
             )
+    missing = f" No data for this metric: {', '.join(no_data)}." if no_data else ""
     if problems:
         points = {_point(summaries[t], metric) for t in ids}
-        if len(points) == 1 and not supported:
+        significant = any(
+            c.p_adjusted is not None and c.p_adjusted < settings.alpha for c in comparisons
+        )
+        if len(points) == 1 and not significant:
             reason = "No ranking: every target has the same estimate, so there is nothing to order."
         else:
             reason = (
                 f"No ranking: {len(problems)} of {len(comparisons)} pairs do not support the "
                 f"order (alpha = {settings.alpha}, Holm-adjusted)."
             )
-        return Verdict(metric, None, reason, supported, comparisons, problems)
+        return Verdict(metric, None, reason + missing, supported, comparisons, problems)
     reason = (
         f"Every pair differs significantly (Holm-adjusted, alpha = {settings.alpha}) "
-        "in the order shown."
-        + (f" Not ranked, no data for this metric: {', '.join(no_data)}." if no_data else "")
+        "in the order shown." + missing.replace(" No data", " Not ranked, no data")
     )
     return Verdict(metric, order, reason, supported, comparisons)
 
