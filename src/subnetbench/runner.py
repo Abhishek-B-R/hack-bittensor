@@ -20,6 +20,7 @@ from typing import Any
 from .adapters import Adapter, SkipTarget, build_adapter
 from .config import ConfigError, RunSettings, SuiteConfig
 from .http import AdapterError, Http, ReplayMismatch
+from .http import scope as http_scope
 from .results import ANSWERED_ERROR_KINDS, ErrorKind, Observation, TargetInfo
 from .tasks import MISSING, SuiteKind, Task, TaskSet, load_taskset, score, score_consensus, select
 
@@ -222,24 +223,36 @@ async def run_suite(
     not_recorded: set[str] = set()
     attempted: set[str] = set()
 
-    def unrecorded(adapter: Adapter, exc: ReplayMismatch, first: bool) -> bool:
-        """A first-request miss with nothing left for its URL means the target
-        was never recorded (skipped or dropped then); anything else means the
-        recording and this run have diverged."""
+    def scope_of(adapter: Adapter) -> str:
+        return f"{suite.name}/{adapter.target_id}"
+
+    def check_unrecorded(adapter: Adapter, exc: ReplayMismatch, first: bool) -> None:
+        """Accept a replay miss only for a target the recording has nothing
+        for (it was dropped when recorded); anything else means the recording
+        and this run have diverged."""
         replayer = http.replayer
-        if first and replayer is not None and not replayer.has_unused(exc.url):
-            return True
+        if first and replayer is not None and not replayer.was_recorded(scope_of(adapter), exc.url):
+            return
         raise _replay_error(suite.name, adapter.target_id, exc) from exc
 
     async def prepare(adapter: Adapter) -> None:
+        recorded_skip = (
+            http.replayer.skip_reason(scope_of(adapter)) if http.replayer is not None else None
+        )
+        if recorded_skip is not None:
+            # Skipped when recorded (for example no credentials): stays skipped.
+            infos[adapter.target_id] = _target_info(adapter, "skipped", recorded_skip)
+            say(f"  skip {adapter.target_id}: {recorded_skip}")
+            return
         try:
-            await adapter.prepare(taskset.kind)
+            with http_scope(scope_of(adapter)):
+                await adapter.prepare(taskset.kind)
         except SkipTarget as exc:
             reason = str(exc)
         except AdapterError as exc:
             reason = f"preparation failed: {exc.message}"
         except ReplayMismatch as exc:
-            unrecorded(adapter, exc, first=True)
+            check_unrecorded(adapter, exc, first=True)
             reason = _NOT_RECORDED
         except ConfigError:
             raise
@@ -257,13 +270,16 @@ async def run_suite(
             return
         reason = http.scrub(reason)
         infos[adapter.target_id] = _target_info(adapter, "skipped", reason)
+        if http.recorder is not None:
+            http.recorder.skipped(scope_of(adapter), reason)
         say(f"  skip {adapter.target_id}: {reason}")
 
     async def attempt(adapter: Adapter, task: Task, repeat: int) -> Observation | None:
         first = adapter.target_id not in attempted
         attempted.add(adapter.target_id)
         try:
-            return await _attempt(adapter, taskset.kind, task, repeat, guard_s)
+            with http_scope(scope_of(adapter)):
+                return await _attempt(adapter, taskset.kind, task, repeat, guard_s)
         except TargetBroken as exc:
             message = http.scrub(str(exc))
             log.warning("target %s taken out of the run: %s", adapter.target_id, message)
@@ -271,7 +287,7 @@ async def run_suite(
             say(f"  drop {adapter.target_id}: client-side error: {message}")
             return None
         except ReplayMismatch as exc:
-            unrecorded(adapter, exc, first)
+            check_unrecorded(adapter, exc, first)
             not_recorded.add(adapter.target_id)
             broken[adapter.target_id] = _NOT_RECORDED
             say(f"  skip {adapter.target_id}: {_NOT_RECORDED}")
@@ -290,7 +306,12 @@ async def run_suite(
         for adapter in adapters:
             for _ in range(settings.warmup):
                 if adapter.target_id not in broken:
-                    await attempt(adapter, taskset.tasks[0], -1)
+                    warm = await attempt(adapter, taskset.tasks[0], -1)
+                    # Warm-up results are not analysed, but a paid warm-up
+                    # (a chat completion) still costs money: report it.
+                    if warm is not None and warm.cost_usd:
+                        spent = adapter.facts.get("warmup_cost_usd", 0.0) + warm.cost_usd
+                        adapter.facts["warmup_cost_usd"] = spent
         for repeat in range(repeats):
             for task in taskset.tasks:
                 order = adapters[:]
