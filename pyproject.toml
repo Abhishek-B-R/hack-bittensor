@@ -1,0 +1,62 @@
+[build-system]
+requires = ["hatchling>=1.21"]
+build-backend = "hatchling.build"
+
+[project]
+name = "subnetbench"
+version = "0.1.0"
+description = "Benchmark Bittensor subnet services with paired statistics, and summarise subnet metagraphs."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{ name = "Abhishek B R" }]
+keywords = ["bittensor", "benchmark", "subnet", "metagraph", "statistics"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+]
+dependencies = [
+    "httpx>=0.27,<1",
+    "pydantic>=2.6,<3",
+    "bittensor>=11.3.5,<12",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+    "mypy>=1.10",
+]
+
+[project.scripts]
+subnetbench = "subnetbench.cli:main"
+
+[project.urls]
+Repository = "https://github.com/Abhishek-B-R/hack-bittensor"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/subnetbench"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+packages = ["subnetbench"]
+mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = ["bittensor", "bittensor.*"]
+ignore_missing_imports = true
