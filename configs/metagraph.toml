@@ -1,0 +1,9 @@
+# Metagraph-only fallback mode: on-chain subnet economics, no service calls.
+#   subnetbench run --config configs/metagraph.toml
+output_dir = "../reports/metagraph"
+mode = "metagraph-only"
+
+[metagraph]
+enabled = true
+network = "finney"
+netuids = [1, 4, 19, 22, 23, 28, 51, 53, 64, 91]

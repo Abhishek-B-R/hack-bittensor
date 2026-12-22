@@ -1,0 +1,26 @@
+# Chat suite: needs credentials (see .env.example). Targets without
+# credentials are reported as skipped, never as failures.
+#   subnetbench run --config configs/chat.toml
+output_dir = "../reports/chat"
+
+[run]
+repeats = 3
+warmup = 1
+timeout_s = 60
+seed = 7
+min_pairs = 10
+host_min_interval_s = 0.5
+
+[[suite]]
+name = "chat-basics"
+tasks = "../tasks/chat.toml"
+targets = [
+  { adapter = "sn64_chutes", options = { model = "deepseek-ai/DeepSeek-V4.1-Flash-1214-TEE" } },
+  { adapter = "sn53_engy", options = { model = "deepseek-v4.1-flash-1214" } },
+  { adapter = "sn28_saygm", options = { model = "deepseek-v4.1-flash-1214" } },
+  { adapter = "sn23_trishool", options = { model = "glm-5.3-uncensored" } },
+]
+
+[metagraph]
+enabled = true
+include_benchmarked = true

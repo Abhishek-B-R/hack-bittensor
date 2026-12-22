@@ -1,0 +1,11 @@
+name = "service-catalog"
+kind = "catalog"
+description = """
+Fetch each subnet's open catalog or status operation (marked open in its
+on-chain services document) and check the payload has the documented shape.
+"""
+
+[[task]]
+id = "open-catalog"
+description = "Open endpoint answers with a well-formed catalog or status document."
+expect = { kind = "conforms" }

@@ -1,0 +1,47 @@
+name = "chat-basics"
+kind = "chat"
+description = """
+Short prompts with one unambiguous answer, scored automatically. Small on
+purpose: the aim is a paired latency, cost and correctness comparison of the
+same model or comparable models across subnets, not a capability benchmark.
+"""
+
+[[task]]
+id = "arith-add"
+request = { system = "Answer with the number only.", prompt = "What is 487 + 356?" }
+expect = { kind = "number", value = 843 }
+
+[[task]]
+id = "arith-mul"
+request = { system = "Answer with the number only.", prompt = "What is 23 * 19?" }
+expect = { kind = "number", value = 437 }
+
+[[task]]
+id = "capital"
+request = { system = "Answer in one word.", prompt = "What is the capital of Australia?" }
+expect = { kind = "contains", value = "Canberra" }
+
+[[task]]
+id = "units"
+request = { system = "Answer with the number only.", prompt = "How many minutes are in 7 hours?" }
+expect = { kind = "number", value = 420 }
+
+[[task]]
+id = "reverse"
+request = { system = "Answer with the word only.", prompt = "Write the word 'subnet' backwards." }
+expect = { kind = "contains", value = "tenbus" }
+
+[[task]]
+id = "chemistry"
+request = { system = "Answer with the symbol only.", prompt = "What is the chemical symbol for sodium?" }
+expect = { kind = "contains", value = "Na" }
+
+[[task]]
+id = "count-letters"
+request = { system = "Answer with the number only.", prompt = "How many letters are in the word 'bittensor'?" }
+expect = { kind = "number", value = 9 }
+
+[[task]]
+id = "sequence"
+request = { system = "Answer with the number only.", prompt = "What is the next number: 2, 4, 8, 16, ?" }
+expect = { kind = "number", value = 32 }
