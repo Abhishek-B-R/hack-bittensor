@@ -324,6 +324,7 @@ def compare(
 ) -> Verdict:
     """Pairwise tests for one metric and the ranking decision."""
     ids = [t for t in observations if _point(summaries[t], metric) is not None]
+    no_data = [t for t in observations if t not in ids]
     if len(ids) < 2:
         return Verdict(metric, None, "fewer than two targets have data for this metric", [])
 
@@ -400,6 +401,7 @@ def compare(
     reason = (
         f"Every pair differs significantly (Holm-adjusted, alpha = {settings.alpha}) "
         "in the order shown."
+        + (f" Not ranked, no data for this metric: {', '.join(no_data)}." if no_data else "")
     )
     return Verdict(metric, order, reason, supported, comparisons)
 

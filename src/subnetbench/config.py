@@ -9,6 +9,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+#: Network names bittensor SDK 11 resolves (bittensor/settings.py NETWORKS).
+KNOWN_NETWORKS = ("finney", "test", "archive", "devnet", "local")
+
 
 class ConfigError(ValueError):
     """The configuration file is missing, unreadable or invalid."""
@@ -61,6 +64,15 @@ class MetagraphConfig(_Strict):
         True, description="Also summarise every netuid that a benchmarked target belongs to."
     )
 
+    @field_validator("network")
+    @classmethod
+    def _valid_network(cls, v: str) -> str:
+        if v in KNOWN_NETWORKS or v.startswith(("ws://", "wss://")):
+            return v
+        raise ValueError(
+            f"unknown network {v!r}: use one of {', '.join(KNOWN_NETWORKS)} or a ws(s):// URL"
+        )
+
     @field_validator("netuids")
     @classmethod
     def _valid_netuids(cls, v: list[int]) -> list[int]:
@@ -83,6 +95,10 @@ class BenchConfig(_Strict):
             raise ValueError("suite names must be unique")
         if self.mode == "bench" and not self.suites and not self.metagraph.enabled:
             raise ValueError("nothing to do: no suites and metagraph disabled")
+        if self.mode == "metagraph-only" and not (
+            self.metagraph.enabled and self.metagraph.netuids
+        ):
+            raise ValueError("metagraph-only mode needs [metagraph] enabled with netuids")
         return self
 
 
@@ -100,6 +116,8 @@ def load_config(path: Path) -> BenchConfig:
         ) from exc
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"{path}: invalid TOML: {exc}") from exc
+    if "suite" in raw and "suites" in raw:
+        raise ConfigError(f"{path}: use either [[suite]] or [[suites]], not both")
     raw.setdefault("suites", raw.pop("suite", []))
     try:
         cfg = BenchConfig.model_validate(raw)
@@ -108,6 +126,16 @@ def load_config(path: Path) -> BenchConfig:
     base = path.parent.resolve()
     suites = [s.model_copy(update={"tasks": _resolve(base, s.tasks)}) for s in cfg.suites]
     return cfg.model_copy(update={"suites": suites, "output_dir": _resolve(base, cfg.output_dir)})
+
+
+def _dotenv_value(raw: str) -> str:
+    """A quoted value is taken verbatim; an unquoted one loses a trailing `` # comment``."""
+    if raw[:1] in ("'", '"'):
+        end = raw.find(raw[0], 1)
+        if end != -1:
+            return raw[1:end]
+    hash_at = raw.find(" #")
+    return (raw[:hash_at] if hash_at != -1 else raw).strip()
 
 
 def load_dotenv(path: Path = Path(".env")) -> list[str]:
@@ -124,10 +152,9 @@ def load_dotenv(path: Path = Path(".env")) -> list[str]:
             continue
         key, _, value = stripped.partition("=")
         key = key.strip().removeprefix("export ").strip()
-        value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
-            value = value[1:-1]
-        if key and value and key not in os.environ:
+        value = _dotenv_value(value.strip())
+        # An exported but empty variable counts as unset.
+        if key and value and not os.environ.get(key):
             os.environ[key] = value
             loaded.append(key)
     return loaded

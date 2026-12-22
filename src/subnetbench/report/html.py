@@ -44,6 +44,13 @@ def _e(value: Any) -> str:
     return escape("" if value is None else str(value), quote=True)
 
 
+def _fmt(value: Any, spec: str, scale: float = 1.0) -> str:
+    """Format a number from the report; anything else is shown escaped, as text."""
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        return format(value * scale, spec)
+    return _e(value)
+
+
 def _ms(seconds: float | None) -> str:
     return "" if seconds is None else f"{seconds * 1000:.0f}"
 
@@ -207,7 +214,8 @@ def _suite(suite: Mapping[str, Any]) -> str:
     out = [f"<h2>Suite: {_e(suite['name'])} <span class=muted>({_e(suite['kind'])})</span></h2>"]
     out.append(f"<p>{_e(suite['description'])}</p>")
     out.append(
-        f"<p class=muted>{len(suite['tasks'])} tasks x {suite['repeats']} rounds per target.</p>"
+        f"<p class=muted>{len(suite['tasks'])} tasks x {_e(suite['repeats'])} rounds per "
+        "target.</p>"
     )
     rows = []
     for tid in ran:
@@ -372,14 +380,15 @@ def _methods(meta: Mapping[str, Any]) -> str:
         "the Wilcoxon signed-rank test (exact up to 50 pairs).</li>"
         "<li>Quality: mean task score. Binary scores use exact McNemar, graded scores "
         "Wilcoxon.</li>"
-        f"<li>All pairs of a metric are Holm-adjusted together at alpha = {a['alpha']}. "
+        f"<li>All pairs of a metric are Holm-adjusted together at alpha = {_e(a['alpha'])}. "
         "Latency differences under "
-        f"{a.get('min_latency_effect_s', 0) * 1000:g} ms count as ties even when significant. "
+        f"{_fmt(a.get('min_latency_effect_s', 0), 'g', 1000)} ms count as ties even when "
+        "significant. "
         "A ranking is printed only if every pair differs significantly in the order "
-        f"shown, and pairs with fewer than {a['min_pairs']} shared items are never "
+        f"shown, and pairs with fewer than {_e(a['min_pairs'])} shared items are never "
         "considered separated. There is no composite score.</li>"
-        f"<li>Confidence {a['confidence']:.0%}, {a['bootstrap_resamples']} bootstrap "
-        f"resamples, seed {a['seed']}.</li>"
+        f"<li>Confidence {_fmt(a['confidence'], '.0%')}, {_e(a['bootstrap_resamples'])} "
+        f"bootstrap resamples, seed {_e(a['seed'])}.</li>"
         "<li>Significance comes from the rank test; the effect size shown is the median "
         "(latency) or mean (other metrics) of paired differences with a bootstrap interval. "
         "For very small effects that interval can include zero while the rank test is "
