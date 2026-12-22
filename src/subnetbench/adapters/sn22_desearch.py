@@ -28,7 +28,8 @@ class Desearch(CatalogAdapter):
         valid = all(
             isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in counters.values()
         )
-        self.facts["telemetry_kind"] = payload.get("telemetry_kind")
+        kind = payload.get("telemetry_kind")
+        self.facts["telemetry_kind"] = kind[:64] if isinstance(kind, str) else None
         return {"conforms": valid and isinstance(payload.get("updated_at"), str)}
 
     @property

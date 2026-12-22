@@ -132,7 +132,7 @@ def score(expect: Expectation, output: Any) -> float | None:
     if value is MISSING:
         return 0.0
     if expect.kind == "equals":
-        return 1.0 if value == expect.value else 0.0
+        return 1.0 if _hashable(value) == _hashable(expect.value) else 0.0
     if not isinstance(value, str):
         return 0.0
     if expect.kind == "matches":
@@ -146,6 +146,9 @@ def score(expect: Expectation, output: Any) -> float | None:
 
 
 def _hashable(value: Any) -> Any:
+    """Hashable, type-strict form: ``true`` never equals ``1`` (Python says it does)."""
+    if isinstance(value, bool):
+        return ("bool", value)
     if isinstance(value, dict):
         return tuple(sorted((k, _hashable(v)) for k, v in value.items()))
     if isinstance(value, list):
