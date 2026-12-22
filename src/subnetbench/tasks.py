@@ -55,6 +55,8 @@ class Expectation(BaseModel):
                 raise ValueError(f"invalid regex {self.value!r}: {exc}") from exc
         if self.kind == "number" and not isinstance(self.value, int | float):
             raise ValueError("expect.kind='number' needs a numeric value")
+        if self.kind == "conforms" and self.field is not None:
+            raise ValueError("expect.kind='conforms' reads the adapter's own flag; drop field")
         return self
 
 
@@ -155,13 +157,15 @@ def score_consensus(expect: Expectation, outputs: Mapping[str, Any]) -> dict[str
     """Score each target's output against the strict-majority answer.
 
     ``outputs`` maps target id to output for targets that answered the item.
-    With no strict majority every score is ``None`` (the item is not scorable).
+    Outputs equal to :data:`MISSING` count in the denominator but cannot vote.
+    The majority must be strict and have at least two agreeing targets;
+    otherwise every score is ``None`` (the item is not scorable).
     """
     selected = {t: select(v, expect.field) for t, v in outputs.items()}
     present = {t: _hashable(v) for t, v in selected.items() if v is not MISSING}
     if not present:
         return {t: 0.0 for t in outputs}
     (winner, votes), *_ = Counter(present.values()).most_common(1)
-    if votes * 2 <= len(outputs):
+    if votes < 2 or votes * 2 <= len(outputs):
         return {t: None for t in outputs}
     return {t: 1.0 if present.get(t, MISSING) == winner else 0.0 for t in outputs}
