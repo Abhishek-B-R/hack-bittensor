@@ -34,7 +34,8 @@ expect = { kind = "contains", value = "tenbus" }
 [[task]]
 id = "chemistry"
 request = { system = "Answer with the symbol only.", prompt = "What is the chemical symbol for sodium?" }
-expect = { kind = "contains", value = "Na" }
+# Exact symbol (case-sensitive): "contains Na" would accept "Unable to answer".
+expect = { kind = "matches", value = '\s*Na\.?\s*' }
 
 [[task]]
 id = "count-letters"
