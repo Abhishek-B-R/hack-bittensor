@@ -3,7 +3,7 @@
 output_dir = "../reports/latest"
 
 [run]
-repeats = 8              # rounds over each task set
+repeats = 12             # rounds over each task set
 warmup = 1               # unrecorded request per target first (TLS, DNS)
 timeout_s = 20
 seed = 7

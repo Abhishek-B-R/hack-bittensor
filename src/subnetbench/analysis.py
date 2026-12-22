@@ -123,6 +123,7 @@ class Verdict:
     reason: str
     supported: list[str]
     comparisons: list[Comparison] = field(default_factory=list)
+    unresolved: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -130,6 +131,7 @@ class Verdict:
             "ranking": self.ranking,
             "reason": self.reason,
             "supported_statements": list(self.supported),
+            "unresolved_pairs": list(self.unresolved),
             "comparisons": [c.to_dict() for c in self.comparisons],
         }
 
@@ -302,11 +304,15 @@ def compare(
                 f"n = {c.n_items})"
             )
     if problems:
-        reason = (
-            "No ranking: the data do not separate every pair at "
-            f"alpha = {settings.alpha}. Unresolved pairs: " + "; ".join(problems)
-        )
-        return Verdict(metric, None, reason, supported, comparisons)
+        points = {_point(summaries[t], metric) for t in ids}
+        if len(points) == 1:
+            reason = "No ranking: every target has the same estimate, so there is nothing to order."
+        else:
+            reason = (
+                f"No ranking: {len(problems)} of {len(comparisons)} pairs are not separated "
+                f"at alpha = {settings.alpha} (Holm-adjusted)."
+            )
+        return Verdict(metric, None, reason, supported, comparisons, problems)
     reason = (
         f"Every pair differs significantly (Holm-adjusted, alpha = {settings.alpha}) "
         "in the order shown."
