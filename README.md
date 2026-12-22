@@ -72,16 +72,15 @@ Other commands:
 
 What the sample run found (one vantage point, 2026-12-22):
 
-* SN19's nearest gateway answered in a median 54 ms against 133 to 135 ms
-  for the three Opentensor nodes, a paired difference of about 80 ms (95%
-  CIs within 78 to 83 ms for each node) over 80 paired calls. Its US East
-  gateway was as fast (58 ms, not separable from the nearest one); its EU
-  gateway (130 ms) was not separable from the Opentensor nodes.
-* SN19's nearest and US East gateways answered HTTP 429 (rate limited) on
-  16 and 15 of 96 calls; the keyless tier allows 10,000 requests a month
-  per caller, and this machine had already run the benchmark several times
-  that day. The EU gateway and the Opentensor nodes answered every call.
-  The report counts a 429 as unavailable and says so.
+* SN19's nearest gateway answered in a median 64 ms against 134 to 136 ms
+  for the three Opentensor nodes, a paired difference of about 70 ms (95%
+  CIs within 68 to 73 ms for each node) over 96 paired calls. Its US East
+  gateway (median 120 ms, CI 93 to 143 ms) was not separable from the
+  Opentensor nodes, and its EU gateway was slow in this run (415 ms, about
+  270 ms behind the Opentensor nodes).
+* Every target answered every call. In an earlier run the same day, two
+  SN19 gateways answered HTTP 429 (rate limited) on 15 and 16 of 96 calls;
+  the report counts that as unavailable and says so.
 * SN19's keyless tier only serves the last 10,000 blocks, so it failed the
   block 5,000,000 task every time (quality 0.875 against 1.000). That is
   one task out of eight, so no quality difference is claimed: quality is
@@ -89,10 +88,10 @@ What the sample run found (one vantage point, 2026-12-22):
 * No full ranking was printed for any metric: some pairs were statistically
   tied, and two Opentensor differences were real but below the 10 ms
   smallest effect of interest.
-* Numbers move between runs: an earlier run the same day put SN19's
-  nearest gateway at 75 ms and its EU gateway 18 ms slower than the
-  Opentensor nodes. That is why the report gives intervals and why
-  conclusions should rest on repeated runs.
+* Numbers move between runs: earlier runs the same day put SN19's EU
+  gateway at 130 ms, and at about 18 ms slower than the Opentensor nodes.
+  That is why the report gives intervals and why conclusions should rest
+  on repeated runs.
 * 24 models are listed by two or more inference subnets, with published
   prices side by side.
 * Incentive is highly concentrated on most of these subnets: SN23 pays one
