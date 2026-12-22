@@ -98,7 +98,7 @@ def load_taskset(path: Path) -> TaskSet:
         raise ConfigError(f"{path}: {exc}") from exc
 
 
-_MISSING = object()
+MISSING = object()
 
 
 def select(value: Any, path: str | None) -> Any:
@@ -112,10 +112,10 @@ def select(value: Any, path: str | None) -> Any:
         elif isinstance(current, Sequence) and not isinstance(current, str) and part.isdigit():
             idx = int(part)
             if idx >= len(current):
-                return _MISSING
+                return MISSING
             current = current[idx]
         else:
-            return _MISSING
+            return MISSING
     return current
 
 
@@ -127,7 +127,7 @@ def score(expect: Expectation, output: Any) -> float | None:
         flag = select(output, "conforms")
         return 1.0 if flag is True else 0.0
     value = select(output, expect.field)
-    if value is _MISSING:
+    if value is MISSING:
         return 0.0
     if expect.kind == "equals":
         return 1.0 if value == expect.value else 0.0
@@ -158,10 +158,10 @@ def score_consensus(expect: Expectation, outputs: Mapping[str, Any]) -> dict[str
     With no strict majority every score is ``None`` (the item is not scorable).
     """
     selected = {t: select(v, expect.field) for t, v in outputs.items()}
-    present = {t: _hashable(v) for t, v in selected.items() if v is not _MISSING}
+    present = {t: _hashable(v) for t, v in selected.items() if v is not MISSING}
     if not present:
         return {t: 0.0 for t in outputs}
     (winner, votes), *_ = Counter(present.values()).most_common(1)
     if votes * 2 <= len(outputs):
         return {t: None for t in outputs}
-    return {t: 1.0 if present.get(t, _MISSING) == winner else 0.0 for t in outputs}
+    return {t: 1.0 if present.get(t, MISSING) == winner else 0.0 for t in outputs}
