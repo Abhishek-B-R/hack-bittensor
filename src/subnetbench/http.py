@@ -16,12 +16,15 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import contextlib
+import contextvars
 import hashlib
 import json
 import math
 import time
 import zlib
 from collections import defaultdict, deque
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -70,6 +73,24 @@ def _request_key(method: str, url: str, body: bytes) -> str:
     return f"{method.upper()} {url} {digest}"
 
 
+#: The suite and target an exchange belongs to ("suite/target-id"), set by
+#: the runner around each adapter call. Recordings are keyed by it, so on
+#: replay no target can consume another target's exchanges.
+_SCOPE: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "subnetbench_scope", default=None
+)
+
+
+@contextlib.contextmanager
+def scope(name: str) -> Iterator[None]:
+    """Attribute the requests made inside the block to ``name``."""
+    token = _SCOPE.set(name)
+    try:
+        yield
+    finally:
+        _SCOPE.reset(token)
+
+
 class Recorder:
     """Writes every exchange, including failed ones, to ``<dir>/recording.jsonl``.
 
@@ -87,9 +108,14 @@ class Recorder:
         with self.path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry) + "\n")
 
+    def skipped(self, scope_name: str, reason: str) -> None:
+        """Record that a target was skipped in preparation (replayed as such)."""
+        self._write({"scope": scope_name, "skipped": reason[:_MAX_ERROR_CHARS]})
+
     @staticmethod
     def _base(method: str, url: str, body: bytes, elapsed_s: float) -> dict[str, Any]:
         return {
+            "scope": _SCOPE.get(),
             "key": _request_key(method, url, body),
             "method": method,
             "url": url,
@@ -118,32 +144,60 @@ class Recorder:
 
 
 class Replayer:
-    """Serves recorded exchanges in order, per identical request."""
+    """Serves recorded exchanges in order, per target scope and identical request.
+
+    Recordings made before scopes were recorded (no ``scope`` field) are
+    served per identical request only.
+    """
 
     def __init__(self, source: Path):
         path = source / RECORDING_FILE if source.is_dir() else source
         if not path.is_file():
             raise FileNotFoundError(f"no recording at {path}")
         self.path = path
-        self._queues: dict[str, deque[dict[str, Any]]] = defaultdict(deque)
+        self._queues: dict[tuple[str | None, str], deque[dict[str, Any]]] = defaultdict(deque)
+        self._scopes: set[str] = set()
+        self._skipped: dict[str, str] = {}
         with path.open(encoding="utf-8") as fh:
             for number, line in enumerate(fh, start=1):
-                if line.strip():
-                    entry = _validated_entry(line, f"{path}:{number}")
-                    self._queues[entry["key"]].append(entry)
+                if not line.strip():
+                    continue
+                entry = _validated_entry(line, f"{path}:{number}")
+                name = entry.get("scope")
+                if name is not None:
+                    self._scopes.add(name)
+                if "skipped" in entry:
+                    self._skipped[str(name)] = entry["skipped"]
+                else:
+                    self._queues[(name, entry["key"])].append(entry)
+        self.scoped = bool(self._scopes)
 
     @property
     def remaining(self) -> int:
         """Recorded exchanges not served (non-zero means the run diverged)."""
         return sum(len(q) for q in self._queues.values())
 
-    def has_unused(self, url: str) -> bool:
-        """Whether exchanges with ``url`` remain (so the target was recorded)."""
+    def skip_reason(self, scope_name: str) -> str | None:
+        """Why the target was skipped in preparation when recorded, if it was."""
+        return self._skipped.get(scope_name)
+
+    def was_recorded(self, scope_name: str, url: str) -> bool:
+        """Whether the recording has anything for this target at all."""
+        if self.scoped:
+            return scope_name in self._scopes
+        # Older recording: the best evidence is unused exchanges with the URL.
         return any(q and q[0]["url"] == url for q in self._queues.values())
+
+    def has_pending(self, url: str) -> bool:
+        """Whether the current target still has a recorded exchange with ``url``."""
+        current = _SCOPE.get() if self.scoped else None
+        return any(
+            q and name == current and q[0]["url"] == url for (name, _), q in self._queues.items()
+        )
 
     def take(self, method: str, url: str, body: bytes) -> tuple[httpx.Response, float]:
         key = _request_key(method, url, body)
-        queue = self._queues.get(key)
+        queue = self._queues.get((_SCOPE.get() if self.scoped else None, key))
         if not queue:
             raise ReplayMismatch(f"no recorded response left for {key}", url)
         entry = queue.popleft()
@@ -174,6 +228,12 @@ def _validated_entry(line: str, where: str) -> dict[str, Any]:
         raise ValueError(f"{where}: not a JSON object: {exc}") from exc
     if not isinstance(entry, dict):
         raise ValueError(f"{where}: not a JSON object")
+    if entry.get("scope") is not None and not isinstance(entry["scope"], str):
+        raise ValueError(f"{where}: scope must be a string")
+    if "skipped" in entry:
+        if not isinstance(entry["skipped"], str) or not isinstance(entry.get("scope"), str):
+            raise ValueError(f"{where}: a skip marker needs a scope and a reason")
+        return entry
     for field in ("key", "method", "url"):
         if not isinstance(entry.get(field), str):
             raise ValueError(f"{where}: missing or invalid {field!r}")

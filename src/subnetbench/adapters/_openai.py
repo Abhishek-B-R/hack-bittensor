@@ -130,8 +130,11 @@ class OpenAIChatAdapter(CatalogAdapter):
         auth = self.chat_options.auth
         key_present = bool(self.api_key_env and os.environ.get(self.api_key_env))
         if self.http.replayer is not None:
-            # Recordings hold no headers, so replay needs no credentials.
+            # Recordings hold no headers, so replay needs no credentials. A
+            # btauth run read the services document first; replay it in turn.
             self._auth_mode = "replay"
+            if self.http.replayer.has_pending(self.services_document_url):
+                await self.http.get_json(self.services_document_url)
         elif auth in ("auto", "bearer") and key_present:
             self._auth_mode = "bearer"
             assert self.api_key_env is not None
