@@ -24,7 +24,6 @@ class SayGM(OpenAIChatAdapter):
     service: ClassVar[str] = "SayGM"
     catalog_url: ClassVar[str] = "https://api.saygm.com/v1/models"
     chat_url: ClassVar[str] = "https://api.saygm.com/v1/chat/completions"
-    services_document_url: ClassVar[str] = "https://saygm.com/gamma/services.json"
     api_key_env: ClassVar[str | None] = None
 
     def parse_prices(self, payload: Any) -> Prices:

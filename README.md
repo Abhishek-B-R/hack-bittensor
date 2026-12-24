@@ -216,7 +216,11 @@ error is replaced by `<redacted>` before anything is written.
 For btauth set `SUBNETBENCH_WALLET_NAME` (and optionally
 `SUBNETBENCH_WALLET_HOTKEY`, `SUBNETBENCH_WALLET_PATH`) to a local wallet
 whose hotkey has spent gamma at the service (`btcli gamma spend ...`, shown
-by `btcli service show --netuid N`). The btauth path follows the SDK's
+by `btcli service show --netuid N`). Requests are signed only for the
+hotkey that the chain's services registry names as the subnet owner's
+publisher, and only for an endpoint that service publishes as signed;
+otherwise the target is skipped, because a signature made out to a hotkey
+taken from an unverified document could be replayed elsewhere. The btauth path follows the SDK's
 documented `http_auth.sign` API but has not been exercised against a live
 paid service, because that costs TAO. Targets without credentials are
 reported as skipped, never as failures.

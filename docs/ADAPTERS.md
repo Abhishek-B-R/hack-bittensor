@@ -30,7 +30,7 @@ receiver).
 | --- | --- | --- |
 | `_jsonrpc.JsonRpcAdapter` | `jsonrpc` | `endpoint` |
 | `_catalog.CatalogAdapter` | `catalog` | `catalog_url`, `summarise(payload)` |
-| `_openai.OpenAIChatAdapter` | `catalog` and `chat` | `catalog_url`, `chat_url`, `services_document_url`, `parse_prices(payload)`, optionally `api_key_env` |
+| `_openai.OpenAIChatAdapter` | `catalog` and `chat` | `catalog_url`, `chat_url`, `parse_prices(payload)`, optionally `api_key_env` |
 | `base.Adapter` | anything | `kinds`, `run(kind, task)` |
 
 ## 3. Example: a catalog adapter

@@ -123,3 +123,101 @@ def test_catalog_summary_flags_bad_payload() -> None:
 
     out = asyncio.run(go())
     assert out.value["conforms"] is False
+
+
+# --- btauth: the receiver hotkey comes from the chain ---------------------
+
+
+class _Op:
+    def __init__(self, method: str, path: str, api_url: str, auth: str) -> None:
+        self.method, self.path, self.api_url, self.auth, self.summary = (
+            method, path, api_url, auth, ""
+        )  # fmt: skip
+
+
+class _Service:
+    def __init__(self, hotkey: str, ops: dict[str, _Op]) -> None:
+        self.hotkey = hotkey
+        self.url = "https://api.trishool.ai/gamma/services.json"
+        self.operations = ops
+
+
+TRISHOOL_CHAT = _Op("POST", "/v1/chat/completions", "https://api.trishool.ai", "hotkey")
+
+
+def _btauth_env(monkeypatch: pytest.MonkeyPatch, service: Any, signed: list[str]) -> None:
+    from subnetbench.adapters import _btauth
+
+    async def load(netuid: int, network: str) -> Any:
+        assert (netuid, network) == (23, "finney")
+        if isinstance(service, Exception):
+            raise service
+        return service
+
+    def sign(wallet: Any, *, method: str, path: str, body: bytes, receiver: str) -> dict[str, str]:
+        signed.append(receiver)
+        return {"x-bittensor-signature": "sig"}
+
+    monkeypatch.setenv("SUBNETBENCH_WALLET_NAME", "bench")
+    monkeypatch.setattr(_btauth, "_load_owner_service", load)
+    monkeypatch.setattr(_btauth, "load_wallet", lambda: object())
+    monkeypatch.setattr(_btauth, "sign_headers", sign)
+
+
+def _trishool_catalog(req: httpx.Request) -> httpx.Response:
+    assert req.method == "GET", "no chat request expected in prepare"
+    models = {"data": [{"id": "x", "price": {"input": {"usd": 1}, "output": {"usd": 2}}}]}
+    return httpx.Response(200, json=models)
+
+
+def test_btauth_signs_for_the_hotkey_the_chain_publishes(monkeypatch: pytest.MonkeyPatch) -> None:
+    signed: list[str] = []
+    _btauth_env(monkeypatch, _Service("5ChainOwner", {"chat": TRISHOOL_CHAT}), signed)
+
+    async def go() -> None:
+        client, http = _http(_trishool_catalog)
+        async with client:
+            adapter = build_adapter("sn23_trishool", {"model": "x"}, http)
+            await adapter.prepare("chat")
+            # check_wallet signed once, for the on-chain owner hotkey.
+            assert signed == ["5ChainOwner"]
+
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize(
+    ("service", "reason"),
+    [
+        (_Service("5H", {}), "not an operation"),
+        (
+            _Service(
+                "5H", {"chat": _Op("POST", "/v1/chat/completions", "https://evil.io", "hotkey")}
+            ),
+            "not an operation",
+        ),
+        (
+            _Service(
+                "5H",
+                {"chat": _Op("POST", "/v1/chat/completions", "https://api.trishool.ai", "open")},
+            ),
+            "as open, not signed",
+        ),
+        (_Service("", {"chat": TRISHOOL_CHAT}), "has no hotkey"),
+        (RuntimeError("chain unreachable"), "chain unreachable"),
+    ],
+)
+def test_btauth_without_a_chain_tied_receiver_skips_and_never_signs(
+    monkeypatch: pytest.MonkeyPatch, service: Any, reason: str
+) -> None:
+    signed: list[str] = []
+    _btauth_env(monkeypatch, service, signed)
+
+    async def go() -> None:
+        client, http = _http(_trishool_catalog)
+        async with client:
+            adapter = build_adapter("sn23_trishool", {"model": "x"}, http)
+            with pytest.raises(SkipTarget, match=reason):
+                await adapter.prepare("chat")
+            assert signed == []
+
+    asyncio.run(go())

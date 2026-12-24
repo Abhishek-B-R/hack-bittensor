@@ -24,7 +24,6 @@ class Engy(OpenAIChatAdapter):
     service: ClassVar[str] = "engy"
     catalog_url: ClassVar[str] = "https://api.engy.ai/v1/models"
     chat_url: ClassVar[str] = "https://api.engy.ai/v1/chat/completions"
-    services_document_url: ClassVar[str] = "https://engy.ai/services.json"
     api_key_env: ClassVar[str | None] = "ENGY_API_KEY"
 
     def parse_prices(self, payload: Any) -> Prices:

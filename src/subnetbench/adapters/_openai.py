@@ -67,7 +67,6 @@ class OpenAIChatAdapter(CatalogAdapter):
     Options: ClassVar[type[BaseModel]] = ChatOptions
 
     chat_url: ClassVar[str]
-    services_document_url: ClassVar[str]
     #: Environment variable holding a Bearer API key, or None if only btauth works.
     api_key_env: ClassVar[str | None] = None
 
@@ -134,22 +133,21 @@ class OpenAIChatAdapter(CatalogAdapter):
         auth = self.chat_options.auth
         key_present = bool(self.api_key_env and os.environ.get(self.api_key_env))
         if self.http.replayer is not None:
-            # Recordings hold no headers, so replay needs no credentials. A
-            # btauth run read the services document first; replay it in turn.
+            # Recordings hold no headers, so replay needs no credentials.
             self._auth_mode = "replay"
-            if self.http.replayer.has_pending(self.services_document_url):
-                await self.http.get_json(self.services_document_url)
         elif auth in ("auto", "bearer") and key_present:
             self._auth_mode = "bearer"
             assert self.api_key_env is not None
             self.http.register_secret(os.environ[self.api_key_env])
         elif auth in ("auto", "btauth") and _btauth.wallet_configured():
             self._auth_mode = "btauth"
-            doc, _ = await self.http.get_json(self.services_document_url)
+            assert self.netuid is not None
             try:
-                self._receiver = _btauth.publisher_hotkey(doc)
-            except ValueError as exc:
-                raise SkipTarget(f"{self.service} services document: {exc}") from exc
+                self._receiver = await _btauth.chain_receiver(self.netuid, "POST", self.chat_url)
+            except Exception as exc:  # SDK and chain errors vary; the target is skipped
+                raise SkipTarget(
+                    f"no on-chain receiver for signed requests: {type(exc).__name__}: {exc}"[:300]
+                ) from exc
             try:
                 self._wallet = _btauth.load_wallet()
                 _btauth.check_wallet(self._wallet, self._receiver)

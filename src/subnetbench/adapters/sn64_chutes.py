@@ -20,7 +20,6 @@ class Chutes(OpenAIChatAdapter):
     service: ClassVar[str] = "Chutes"
     catalog_url: ClassVar[str] = "https://api.chutes.ai/gamma/models"
     chat_url: ClassVar[str] = "https://llm.chutes.ai/v1/chat/completions"
-    services_document_url: ClassVar[str] = "https://api.chutes.ai/gamma/services.json"
     api_key_env: ClassVar[str | None] = "CHUTES_API_KEY"
 
     def parse_prices(self, payload: Any) -> Prices:

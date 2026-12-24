@@ -19,7 +19,6 @@ class Trishool(OpenAIChatAdapter):
     service: ClassVar[str] = "Trishool"
     catalog_url: ClassVar[str] = "https://api.trishool.ai/gamma/models"
     chat_url: ClassVar[str] = "https://api.trishool.ai/v1/chat/completions"
-    services_document_url: ClassVar[str] = "https://api.trishool.ai/gamma/services.json"
     api_key_env: ClassVar[str | None] = None
 
     def parse_prices(self, payload: Any) -> Prices:
