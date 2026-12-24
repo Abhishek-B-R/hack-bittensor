@@ -29,7 +29,7 @@ The address you use for HackQuest, so organiser mail reaches you.
 
 **5. Project Description** (required, short text: one line, no line breaks)
 
-subnetbench is an open-source CLI and Python library that benchmarks Bittensor subnet services: it sends the same tasks to several subnet services and reports availability, latency, cost and a quality score with confidence intervals and paired statistical tests (Wilcoxon, exact McNemar, Holm), and prints a ranking only when the data supports it. It targets the open endpoints that subnets publish in the on-chain services registry, reads metagraphs with the official bittensor SDK, and runs with no TAO or wallet: the working prototype benchmarks SN19's RPC gateways against the public Opentensor nodes, checks the open endpoints of six more subnets and summarises their metagraphs. Live sample report: https://subnetbench.abhishekbr.workers.dev
+subnetbench is an open-source CLI and Python library that benchmarks Bittensor subnet services: it sends the same tasks to several subnet services and reports availability, latency, cost and a quality score with confidence intervals and paired statistical tests (Wilcoxon, exact McNemar, Holm), and prints a ranking only when the data supports it. It reads the on-chain services registry with the official bittensor SDK, checks every benchmarked endpoint against what its subnet publishes there, and runs with no TAO or wallet: the working prototype benchmarks SN19's RPC gateways against the public Opentensor nodes, measures the open endpoints of six more subnets and summarises their metagraphs. Live sample report: https://subnetbench.abhishekbr.workers.dev
 
 If the box refuses text that long, paste this shorter version instead:
 
@@ -123,8 +123,13 @@ plus JSON.
 
 It runs with no TAO, wallet, key or account. Out of the box it benchmarks
 SN19's RPC gateways against the public Opentensor nodes, measures the open
-service endpoints of SN64, SN23, SN28, SN53, SN91 and SN22 found in the
-on-chain services registry, and summarises their metagraphs. A chat suite
+service endpoints of SN64, SN23, SN28, SN53, SN91 and SN22, and summarises
+their metagraphs. It reads the chain's services registry with the official
+SDK: `subnetbench services` lists what each subnet publishes and which
+operations need no wallet, and every run checks each benchmarked endpoint
+against what its subnet publishes on chain, so a drifted URL is flagged
+instead of silently measured. Paid requests are signed only for the hotkey
+the chain names as the service's publisher. A chat suite
 across four inference subnets (SN64, SN53, SN28, SN23) is built in and runs
 when an API key or a gamma-funded hotkey is supplied. Each subnet is one
 adapter file; there is a guide for writing new ones.
@@ -132,23 +137,29 @@ adapter file; there is a guide for writing new ones.
 In the committed sample run, SN19's nearest gateway answered about 70 ms
 faster than the Opentensor nodes, but its keyless tier failed every
 historical-block query and its EU gateway was several hundred ms slower; the
-report shows all of it, and declines a full ranking.
+report shows all of it, and declines a full ranking. Two days later the EU
+gateway was 14 to 18 ms faster than the Opentensor nodes, which is why the
+report gives intervals and never a ranking from one run; that run also
+showed that SN19's EU and US East gateways are not published on chain.
 
 **How it uses Bittensor**
 
-On-chain services registry (`btcli service`) to find what each subnet
-exposes; official bittensor SDK for metagraph reads and btauth/1 request
-signing; SN19 as an RPC commodity; open endpoints of six more subnets.
+Official bittensor SDK for three chain reads (the services registry via
+`bittensor.services`, every benchmarked endpoint checked against it on each
+run; metagraphs; the publisher hotkey that btauth/1 requests are signed
+for); SN19 used for its real commodity (Subtensor JSON-RPC); the open
+endpoints of six more subnets.
 
 **Tech stack**
 
-Python 3.11, bittensor SDK 11, httpx, pydantic, pytest, ruff, mypy (strict).
+Python 3.11+, bittensor SDK 11.3.8+, httpx, pydantic, pytest, ruff, mypy
+(strict), GitHub Actions CI.
 
 **GitHub repository**
 
 https://github.com/Abhishek-B-R/hack-bittensor
 
-(The repository must be public before submitting.)
+(Public, checked 2026-12-24.)
 
 **Setup**
 
@@ -225,9 +236,19 @@ Send in the hackathon Discord or the HackQuest contact channel:
 > me to send the proposal content (description, architecture, integration
 > plan, roadmap) now, and where? Thank you.
 
-## 4. Before final submission (deadline Jan 19 2027, 23:59 UTC+8)
+## 4. Before final submission (deadline Jan 19 2027, 23:59 UTC+8 = 9:29 PM IST)
 
-* Make the repository public.
+The step-by-step plan for the day is in `internal/SUBMIT-DAY.md`.
+
+* Redeploy the site (commands in section 0). Since 2026-12-24 the README
+  links to `/sample-2026-12-24/report`, which exists in `site/` but is not
+  live until you redeploy.
+* Open the repository's Actions tab on GitHub. The CI workflow was pushed on
+  2026-12-24 but GitHub had started no run by the end of that session. If
+  Actions is disabled, enable it, then use "Run workflow" on CI once and
+  check it is green. If it cannot be enabled, delete the CI badge line at the
+  top of the README rather than show a badge with no status.
+* Keep the repository public.
 * Optional, for Track 3 or a stronger demo: get a Chutes or engy API key (or
   spend gamma), run `subnetbench run -c configs/chat.toml`, review the
   report, commit it as `reports/chat-sample/`, and update the README.
