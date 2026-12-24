@@ -324,6 +324,20 @@ def test_services_command_json_and_open_filter(
     assert main(["services", "99", "--json"]) == 1
 
 
+def test_services_command_names_subnets_without_services(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    found = {1: [], 2: [op("https://a.io/chat", "POST", auth="hotkey", netuid=2)]}
+    monkeypatch.setattr(cli, "read_registry", _fake_read(found))
+    assert main(["services", "1", "2", "--open", "-q"]) == 0
+    text = capsys.readouterr().out
+    assert "SN1: publishes no service on chain" not in text
+    assert "SN1: publishes no operation without a wallet" in text
+    assert "SN2: publishes no operation without a wallet" in text
+    assert main(["services", "1", "-q"]) == 0
+    assert "SN1: publishes no service on chain" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("args", [["services", "70000"], ["services", "1", "--network", "nope"]])
 def test_services_command_validates_arguments(args: list[str]) -> None:
     assert main(args) == 2
@@ -361,3 +375,35 @@ def test_registry_section_escapes_untrusted_text() -> None:
     html = render_html(src)
     assert evil not in html
     assert "&lt;script&gt;" in html
+
+
+def test_registry_section_checks_only_targets_that_ran(monkeypatch: pytest.MonkeyPatch) -> None:
+    from subnetbench.results import TargetInfo
+    from subnetbench.runner import SuiteResult
+
+    def target(tid: str, netuid: int | None, status: str) -> TargetInfo:
+        return TargetInfo(
+            target_id=tid, adapter=tid, netuid=netuid, label=tid, description="",
+            pricing_note="", status=status, endpoints=(("GET", f"https://{tid}.io/x"),),
+        )  # fmt: skip
+
+    read: list[list[int]] = []
+
+    async def fake(netuids: Any, network: str = "finney", **_: Any) -> Any:
+        read.append(list(netuids))
+        return {n: [] for n in netuids}, []
+
+    monkeypatch.setattr(cli, "read_registry", fake)
+    suite = SuiteResult(
+        name="chat", kind="chat", description="", repeats=1, tasks=[],
+        targets=[target("a", 1, "ran"), target("b", 2, "skipped"), target("c", None, "ran")],
+    )  # fmt: skip
+    section = cli._registry_section([suite], "finney", lambda _m: None)
+    assert section is not None and read == [[1]]
+    assert [c["target_id"] for c in section["checks"]] == ["a"]
+    skipped_only = SuiteResult(
+        name="chat", kind="chat", description="", repeats=1, tasks=[],
+        targets=[target("b", 2, "skipped")],
+    )  # fmt: skip
+    assert cli._registry_section([skipped_only], "finney", lambda _m: None) is None
+    assert read == [[1]]

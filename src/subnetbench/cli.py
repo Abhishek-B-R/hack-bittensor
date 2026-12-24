@@ -211,12 +211,13 @@ def _scrub_network(failures: Sequence[RegistryFailure], network: str) -> list[Re
 def _registry_section(
     suites: Sequence[SuiteResult], network: str, say: Any
 ) -> dict[str, Any] | None:
-    """Every subnet target's endpoints checked against the chain's services registry."""
+    """The endpoints of every subnet target that ran, checked against the chain's
+    services registry. Skipped targets were not benchmarked and are left out."""
     targets = [
         (s.name, t.target_id, t.netuid, t.endpoints)
         for s in suites
         for t in s.targets
-        if t.netuid is not None and t.endpoints
+        if t.netuid is not None and t.endpoints and t.status == "ran"
     ]
     netuids = sorted({netuid for _, _, netuid, _ in targets})
     if not netuids:
@@ -421,6 +422,10 @@ def cmd_services(args: argparse.Namespace) -> int:
         if netuid not in found:
             continue
         ops = found[netuid]
+        if not ops:
+            what = "no operation without a wallet" if args.open else "no service on chain"
+            _out(f"\nSN{netuid}: publishes {what}")
+            continue
         _out(f"\nSN{netuid}: {len(ops)} operation(s)" + (" without a wallet" if args.open else ""))
         by_doc: dict[tuple[str, bool], list[PublishedOperation]] = {}
         for op in ops:
