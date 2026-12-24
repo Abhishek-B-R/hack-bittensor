@@ -29,7 +29,7 @@ The address you use for HackQuest, so organiser mail reaches you.
 
 **5. Project Description** (required, short text: one line, no line breaks)
 
-subnetbench is an open-source CLI and Python library that benchmarks Bittensor subnet services: it sends the same tasks to several subnet services and reports availability, latency, cost and a quality score with confidence intervals and paired statistical tests (Wilcoxon, exact McNemar, Holm), and prints a ranking only when the data supports it. It finds endpoints in the on-chain services registry, uses the official bittensor SDK, and runs with no TAO or wallet: the working prototype benchmarks SN19's RPC gateways against the public Opentensor nodes, checks the open endpoints of six more subnets and summarises their metagraphs. Live sample report: https://subnetbench.abhishekbr.workers.dev
+subnetbench is an open-source CLI and Python library that benchmarks Bittensor subnet services: it sends the same tasks to several subnet services and reports availability, latency, cost and a quality score with confidence intervals and paired statistical tests (Wilcoxon, exact McNemar, Holm), and prints a ranking only when the data supports it. It targets the open endpoints that subnets publish in the on-chain services registry, reads metagraphs with the official bittensor SDK, and runs with no TAO or wallet: the working prototype benchmarks SN19's RPC gateways against the public Opentensor nodes, checks the open endpoints of six more subnets and summarises their metagraphs. Live sample report: https://subnetbench.abhishekbr.workers.dev
 
 If the box refuses text that long, paste this shorter version instead:
 
