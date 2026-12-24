@@ -28,6 +28,13 @@ tier fails the block 5,000,000 query (one task in eight) while staying
 "available". A benchmark that crowns a winner from one vantage point would
 have been wrong in one of those runs. This one says what each run supports.
 
+Two days later ([third sample](reports/sample-2026-12-24/report.html),
+2026-12-24, cloud machine) SN19's EU gateway, about 270 ms behind the
+Opentensor nodes on 2026-12-22, was 14 to 18 ms ahead of them, and the same
+run checked every benchmarked endpoint against the chain's services
+registry: 7 of 9 are operations their subnet publishes on chain; SN19's EU
+and US East gateways are not.
+
 ## Two minutes, nothing to run
 
 1. Open the [live sample report](https://subnetbench.abhishekbr.workers.dev/sample/report).
@@ -36,7 +43,9 @@ have been wrong in one of those runs. This one says what each run supports.
    median and its bootstrap interval, so you see spread and not just a mean.
 3. Open the [laptop-in-India report](https://subnetbench.abhishekbr.workers.dev/sample-india/report)
    and compare the two verdicts.
-4. Skim [docs/ADAPTERS.md](docs/ADAPTERS.md): a new subnet is one small file.
+4. In the [2026-12-24 report](https://subnetbench.abhishekbr.workers.dev/sample-2026-12-24/report),
+   open "Endpoints in the on-chain services registry".
+5. Skim [docs/ADAPTERS.md](docs/ADAPTERS.md): a new subnet is one small file.
 
 ## Pre-existing work
 
@@ -89,8 +98,10 @@ No TAO, wallet, key or account is needed. It takes about three minutes from a
 cloud machine and up to roughly fifteen from a slow or distant connection
 (requests to one host are spaced one second apart), prints a summary and writes `reports/latest/report.html` and
 `reports/latest/report.json`. Committed examples from real runs are in
-[reports/sample/](reports/sample/report.html) and
-[reports/sample-india/](reports/sample-india/report.html).
+[reports/sample/](reports/sample/report.html),
+[reports/sample-india/](reports/sample-india/report.html) and
+[reports/sample-2026-12-24/](reports/sample-2026-12-24/report.html) (the
+first with the registry section).
 
 Other commands:
 
@@ -259,7 +270,7 @@ src/subnetbench/
 tasks/           task sets
 configs/         run configurations
 tests/           unit tests and recorded SN19 fixtures
-reports/sample/  real sample report
+reports/sample*/ real sample reports (see "The honest finding")
 ```
 
 ## Development

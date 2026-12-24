@@ -73,14 +73,14 @@ def test_charts_ignore_non_numeric_values() -> None:
 
 
 def test_site_copies_match_committed_samples() -> None:
-    for name in ("sample", "sample-india"):
+    for name in ("sample", "sample-india", "sample-2026-12-24"):
         for f in ("report.html", "report.json"):
             src = ROOT / "reports" / name / f
             assert (ROOT / "site" / name / f).read_bytes() == src.read_bytes(), (name, f)
 
 
 def test_committed_sample_html_is_current_renderer_output() -> None:
-    for name in ("sample", "sample-india"):
+    for name in ("sample", "sample-india", "sample-2026-12-24"):
         report = json.loads((ROOT / "reports" / name / "report.json").read_text(encoding="utf-8"))
         html = (ROOT / "reports" / name / "report.html").read_text(encoding="utf-8")
         assert html == render_html(report), name
