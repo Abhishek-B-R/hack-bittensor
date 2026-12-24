@@ -112,7 +112,7 @@ owner hotkeys, and a foreign URL is refused. The hardcoded
   owner redeploys).
 * The registry result is a line in the report's "Key findings", next to
   the owner's redesign merged from `main` the same day.
-* Five bug-hunt rounds, four bugs fixed: `internal/BUGHUNT.md`.
+* Five bug-hunt rounds, six fixes (one security): `internal/BUGHUNT.md`.
 
 ## After
 
