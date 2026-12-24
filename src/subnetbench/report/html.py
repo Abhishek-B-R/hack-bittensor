@@ -593,10 +593,35 @@ def _findings(report: Mapping[str, Any]) -> str:
                     f"for {_e(', '.join(fail))} and always passes for {_e(', '.join(ok))}. "
                     f"<span class=muted>{_e(task['description'])}</span>"
                 )
+    registry = _registry_finding(report)
+    if registry:
+        items.append(registry)
     if not items:
         return ""
     lis = "".join(f"<li>{i}</li>" for i in items)
     return f"<h3>Key findings</h3><ul class=findings>{lis}</ul>"
+
+
+def _registry_finding(report: Mapping[str, Any]) -> str:
+    """One line on the registry check: how many endpoints the chain publishes."""
+    reg = report.get("registry")
+    checks = reg.get("checks") if isinstance(reg, Mapping) else None
+    if not checks:
+        return ""
+    labels = {t["target_id"]: t["label"] for s in report["suites"] for t in s.get("targets", [])}
+    published = sum(c.get("status") == "published" for c in checks)
+    missing = [
+        labels.get(c.get("target_id"), c.get("target_id"))
+        for c in checks
+        if c.get("status") == "not_published"
+    ]
+    text = (
+        f"<b>registry</b>: {published} of {len(checks)} benchmarked endpoints are operations "
+        "their subnet publishes on chain"
+    )
+    if missing:
+        text += f"; not published: {_e(', '.join(str(m) for m in missing))}"
+    return text + "."
 
 
 def _ci_label(meta: Mapping[str, Any]) -> str:

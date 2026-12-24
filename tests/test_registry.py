@@ -270,6 +270,8 @@ def test_live_run_reports_registry_checks(tmp_path: Path, monkeypatch: pytest.Mo
     ]
     html = (out / "report.html").read_text()
     assert "id=registry" in html and "Published on chain" in html and "Not published" in html
+    assert "1 of 2 benchmarked endpoints are operations their subnet publishes on chain" in html
+    assert "not published: SN19 blockmachine RPC (eu)" in html
 
 
 def test_replay_omits_registry_with_a_note(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
