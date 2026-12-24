@@ -85,7 +85,7 @@ installed package.
 subnetbench run
 ```
 
-No TAO, wallet, key or account is needed. It takes about four minutes from a
+No TAO, wallet, key or account is needed. It takes about three minutes from a
 cloud machine and up to roughly fifteen from a slow or distant connection
 (requests to one host are spaced one second apart), prints a summary and writes `reports/latest/report.html` and
 `reports/latest/report.json`. Committed examples from real runs are in
