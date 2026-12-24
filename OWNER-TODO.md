@@ -3,16 +3,71 @@
 Nothing below has been done. No account was created, nothing was submitted
 or posted, and no money or tokens were spent.
 
-## 0. Urgent: Checkpoint #2 closes Dec 25 2026, 23:59 UTC+8
+## 0. Urgent: Checkpoint #2 closes Dec 25 2026, 23:59 UTC+8 (Dec 25, 9:29 PM IST)
 
-Checkpoint #2 (Working Prototype) is still open. The page says "All
-hackathon checkpoints must be submitted via Typeform before their respective
-deadlines". Submit it now with the repository link and the sample report:
+Form: https://xsxo494365r.typeform.com/to/tUCKuQgw
 
-* Form: https://xsxo494365r.typeform.com/to/tUCKuQgw
-* It asks for: functional prototype or PoC, initial Bittensor integration,
-  core functionality, repository and documentation. All of these exist in
-  this repo; reuse the text in section 1.
+The form has exactly eight questions (read from the form's own definition on
+2026-12-24). Paste the answers below in order. Seven are ready now; only
+question 8 needs one action from you first.
+
+**1. Your Name** (required, short text)
+
+Abhishek B R
+
+**2. Project Name** (required, short text)
+
+subnetbench
+
+**3. Your Telegram Account** (required, short text)
+
+Your Telegram username, written as @yourhandle. (Not stored in this repo.)
+
+**4. Your E-mail Address** (optional)
+
+The address you use for HackQuest, so organiser mail reaches you.
+
+**5. Project Description** (required, short text: one line, no line breaks)
+
+subnetbench is an open-source CLI and Python library that benchmarks Bittensor subnet services: it sends the same tasks to several subnet services and reports availability, latency, cost and a quality score with confidence intervals and paired statistical tests (Wilcoxon, exact McNemar, Holm), and prints a ranking only when the data supports it. It finds endpoints in the on-chain services registry, uses the official bittensor SDK, and runs with no TAO or wallet: the working prototype benchmarks SN19's RPC gateways against the public Opentensor nodes, checks the open endpoints of six more subnets and summarises their metagraphs. Live sample report: https://subnetbench.abhishekbr.workers.dev
+
+If the box refuses text that long, paste this shorter version instead:
+
+subnetbench benchmarks Bittensor subnet services (latency, availability, cost, quality) with paired statistical tests and ranks them only when the data supports it. Works with no TAO or wallet. Live report: https://subnetbench.abhishekbr.workers.dev
+
+**6. Selected Track** (required, dropdown)
+
+Bittensor Developer Tools & Infrastructure
+
+**7. GitHub Repository URL** (required, website)
+
+https://github.com/Abhishek-B-R/hack-bittensor
+
+(Checked 2026-12-24: the repository is public.)
+
+**8. Demo/Pitch Video Link (First Draft)** (required, website)
+
+The form will not submit without a link here, and no video exists yet. It
+says "first draft", so a rough recording is enough:
+
+1. Record the script in section 2 as a screen recording (phone or laptop is
+   fine; 2 to 3 minutes; you can skip the live `subnetbench run` and just
+   open the live site and the GitHub page).
+2. Upload to YouTube as **Unlisted** (or Loom), and check the link opens in
+   a private window.
+3. Paste that link here.
+
+Allow 30 to 45 minutes for this. Start no later than Dec 25, 8:00 PM IST.
+
+Only if you truly cannot record in time: paste
+https://github.com/Abhishek-B-R/hack-bittensor/blob/main/docs/PITCH.md
+(the written pitch). The field accepts any web link, but it asks for a
+video, so a pitch page is weaker; replace it with a real video in the final
+submission.
+
+After submitting, take a screenshot of the confirmation screen and keep it.
+
+### Background on the checkpoints
 
 Checkpoint #1 (Project Proposal, closed Dec 9) was missed. What the rules say
 (HackQuest page read 2026-12-22): the checkpoints are not in the "Submission
