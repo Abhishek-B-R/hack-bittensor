@@ -68,7 +68,7 @@ registry with the official SDK (`bittensor.services.discover`, no wallet):
   now surfaces by itself.
 * The SDK floor moved from 11.3.5 to 11.3.8, the first release with
   `services.discover` (checked by downloading 11.3.5 to 11.3.16).
-* 23 new tests (matching rules, statuses, timeouts, untrusted text, CLI,
+* 25 new tests (matching rules, statuses, timeouts, untrusted text, CLI,
   HTML escaping), all offline.
 
 ### 2. Nothing verifiable from the repository page
@@ -82,9 +82,11 @@ with a badge at the top of the README. Verified locally on Python 3.11 with
 the oldest allowed SDK (11.3.8) and on 3.13 with 11.3.17. Dev tool versions
 are bounded so a new ruff release cannot turn CI red on its own.
 
-Open point: GitHub had not started a run within a few minutes of the push,
-and Actions settings cannot be read from here. The owner should open the
-Actions tab once (see OWNER-TODO).
+Open point: GitHub had started no run after seven pushes over about an
+hour, which points to Actions being disabled for the repository or account;
+its settings cannot be read from here. The owner must open the Actions tab
+once (OWNER-TODO section 4, SUBMIT-DAY). Until then the badge shows no
+status, so the CI half of this fix is not yet visible to judges.
 
 ### 3. The paid signing path trusted an unverified hotkey
 
@@ -102,6 +104,15 @@ published, wrong host, published as open, no hotkey, chain unreachable).
 Live check: all four chat subnets (SN64, SN23, SN28, SN53) resolve to their
 owner hotkeys, and a foreign URL is refused. The hardcoded
 `services_document_url` constants were removed.
+
+## Also shipped in this pass
+
+* A third real sample (`reports/sample-2026-12-24/`), the first with the
+  registry section, linked from the README and `site/` (live after the
+  owner redeploys).
+* The registry result is a line in the report's "Key findings", next to
+  the owner's redesign merged from `main` the same day.
+* Five bug-hunt rounds, four bugs fixed: `internal/BUGHUNT.md`.
 
 ## After
 
