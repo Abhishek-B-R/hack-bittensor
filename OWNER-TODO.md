@@ -188,8 +188,8 @@ Solo (fill in your HackQuest profile).
    explain the rounds: same task to every target, shuffled order, paced to
    respect public node limits.
 3. **0:50 Results in the terminal (20 s).** Medians and quality per target;
-   then the line "latency: no ranking supported by the data". Say why that
-   is a feature.
+   then a line like "latency: No ranking: 6 of 15 pairs do not support the
+   order". Say why that is a feature.
 4. **1:10 HTML report (60 s).** Open the live site, then the sample report
    (also `reports/sample/report.html`). Start on "What the data supports" and
    "Why there is no ranking here", then the latency distribution chart.

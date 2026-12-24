@@ -118,6 +118,9 @@ def _print_summary(report: dict[str, Any]) -> None:
         for t in suite["targets"]:
             if t["status"] != "ran":
                 _out(f"  skipped {t['label']}: {t['skip_reason']}")
+        if not suite["summaries"]:
+            _out("  nothing measured: no target ran")
+            continue
         for tid, s in suite["summaries"].items():
             lat = s["latency_median_s"]
             avail = s["availability"]
@@ -131,7 +134,8 @@ def _print_summary(report: dict[str, Any]) -> None:
                 order = " > ".join(labels.get(t, t) for t in v["ranking"])
                 _out(f"  {metric}: ranking {order}")
             else:
-                _out(f"  {metric}: no ranking supported by the data")
+                reason = v.get("reason") or "No ranking supported by the data."
+                _out(f"  {metric}: {reason}")
     mg = report["metagraph"]
     if mg["subnets"]:
         _out(f"\n== metagraph ({mg['network']})")
