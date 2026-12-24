@@ -441,7 +441,7 @@ def cmd_services(args: argparse.Namespace) -> int:
     for f in failures:
         where = f" ({f.document_url})" if f.document_url else ""
         _out(f"SN{f.netuid}: {f.error}{where}")
-    if not args.open:
+    if found and not args.open:
         _out(
             "\nopen: no wallet or key; optional: free tier, signed for more; "
             "hotkey: signed by a gamma-funded hotkey (costs TAO)."
