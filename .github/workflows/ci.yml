@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: tests, lint and types (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install
+        run: pip install -e '.[dev]'
+      - name: Tests (offline; recorded SN19 traffic is replayed)
+        run: pytest -q
+      - name: Lint
+        run: |
+          ruff check src tests
+          ruff format --check src tests
+      - name: Types (mypy strict)
+        run: mypy
+      - name: Command line smoke test
+        run: |
+          subnetbench --version
+          subnetbench adapters
+          subnetbench render reports/sample/report.json -o "$RUNNER_TEMP/sample.html"
+          cmp "$RUNNER_TEMP/sample.html" reports/sample/report.html

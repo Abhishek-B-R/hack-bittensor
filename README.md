@@ -1,5 +1,7 @@
 # subnetbench
 
+[![CI](https://github.com/Abhishek-B-R/hack-bittensor/actions/workflows/ci.yml/badge.svg)](https://github.com/Abhishek-B-R/hack-bittensor/actions/workflows/ci.yml)
+
 **Which Bittensor subnet service is actually faster, cheaper or more correct,
 and does the data really say so?** subnetbench sends the same task set to
 several subnet services and reports availability, latency, cost and a
