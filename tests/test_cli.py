@@ -26,7 +26,7 @@ def _config(tmp_path: Path, extra_suite: str = "", run: str = "repeats = 2") -> 
         f'[[suite]]\nname = "bittensor-rpc"\ntasks = "{TASKS.as_posix()}"\n'
         'targets = [{ adapter = "sn19_blockmachine", options = { region = "dynamic" } },'
         ' { adapter = "opentensor_public", options = { node = "entrypoint" } }]\n'
-        f"{extra_suite}[metagraph]\nenabled = false\n"
+        f"{extra_suite}[metagraph]\nenabled = false\n[registry]\nenabled = false\n"
     )
     return path
 

@@ -67,7 +67,9 @@ class SuiteResult:
         return grouped
 
 
-def _target_info(adapter: Adapter, status: str, reason: str | None = None) -> TargetInfo:
+def _target_info(
+    adapter: Adapter, kind: SuiteKind, status: str, reason: str | None = None
+) -> TargetInfo:
     return TargetInfo(
         target_id=adapter.target_id,
         adapter=adapter.name,
@@ -78,6 +80,7 @@ def _target_info(adapter: Adapter, status: str, reason: str | None = None) -> Ta
         status=status,
         skip_reason=reason,
         extra=dict(adapter.facts),
+        endpoints=adapter.endpoints(kind),
     )
 
 
@@ -270,10 +273,10 @@ async def run_suite(
             replayer.discard(scope_of(adapter))
         if reason is None:
             adapters.append(adapter)
-            infos[adapter.target_id] = _target_info(adapter, "ran")
+            infos[adapter.target_id] = _target_info(adapter, taskset.kind, "ran")
             return
         reason = http.scrub(reason)
-        infos[adapter.target_id] = _target_info(adapter, "skipped", reason)
+        infos[adapter.target_id] = _target_info(adapter, taskset.kind, "skipped", reason)
         if http.recorder is not None:
             http.recorder.skipped(scope_of(adapter), reason)
         say(f"  skip {adapter.target_id}: {reason}")
@@ -352,15 +355,16 @@ async def run_suite(
     # such failures say nothing about the service.
     for adapter in targets:
         if adapter.target_id not in infos:  # interrupted before its preparation
-            infos[adapter.target_id] = _target_info(adapter, "skipped", "run interrupted")
+            interrupted_info = _target_info(adapter, taskset.kind, "skipped", "run interrupted")
+            infos[adapter.target_id] = interrupted_info
     for adapter in adapters:
         if adapter.target_id in not_recorded:
-            infos[adapter.target_id] = _target_info(adapter, "skipped", _NOT_RECORDED)
+            infos[adapter.target_id] = _target_info(adapter, taskset.kind, "skipped", _NOT_RECORDED)
         elif adapter.target_id in broken:
             reason = f"client-side error, target dropped: {broken[adapter.target_id]}"
-            infos[adapter.target_id] = _target_info(adapter, "skipped", reason)
+            infos[adapter.target_id] = _target_info(adapter, taskset.kind, "skipped", reason)
         else:
-            infos[adapter.target_id] = _target_info(adapter, "ran")
+            infos[adapter.target_id] = _target_info(adapter, taskset.kind, "ran")
     observations = [o for o in observations if o.target_id not in broken]
 
     return SuiteResult(

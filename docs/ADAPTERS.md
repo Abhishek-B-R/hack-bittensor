@@ -6,21 +6,23 @@ ending with `ADAPTER = YourClass`.
 
 ## 1. Find what the subnet exposes
 
-Subnet services are published on chain. With the bittensor SDK installed
-(it comes with subnetbench):
+Subnet services are published on chain. subnetbench reads them with the
+bittensor SDK (`bittensor.services.discover`), no wallet needed:
 
 ```bash
-btcli service list --all
+subnetbench services 19 64
 ```
 
 ```bash
-btcli service show --netuid 19 --json
+subnetbench services 64 --open --json
 ```
 
-`show` lists every operation with its `auth`: `open` needs nothing,
-`optional` works without credentials on a free tier, `hotkey` needs btauth/1
-from a gamma-funded hotkey. The services document also links the OpenAPI
-spec, pricing and the publisher hotkey (the btauth receiver).
+Each operation is listed with its `auth`: `open` needs nothing, `optional`
+works without credentials on a free tier, `hotkey` needs btauth/1 from a
+gamma-funded hotkey. `--open` keeps only what you can call for free. The
+same data is available from `btcli service show --netuid 19 --json`, which
+also shows the document's pricing and publisher hotkey (the btauth
+receiver).
 
 ## 2. Pick a base class
 
@@ -121,6 +123,12 @@ class Example(JsonRpcAdapter):
 * `cost_usd` is the cost of the attempt: `0.0` for free tiers, an estimate
   at list price where usage is reported, `None` if unknown (never guess). Put list prices in `self.facts` and describe
   them in `pricing_note`.
+* `endpoints(kind)` lists the service operations the target calls, as
+  `(method, url)`. The bases fill it in from `endpoint`, `catalog_url` and
+  `chat_url`; override it if `run()` calls anything else. Every run checks
+  these against the subnet's published services and reports each one as
+  published (with its operation id and auth), not published, or unknown.
+  A test fails if a subnet adapter declares none.
 * `prepare(kind)` runs once per suite. Raise `MissingCredentials` (or
   `SkipTarget`) to skip the target with a reason. Never raise for a missing
   key inside `run()`.

@@ -16,9 +16,23 @@ from typing import Any
 from . import __version__
 from .adapters import registry
 from .analysis import AnalysisSettings
-from .config import BenchConfig, ConfigError, RunSettings, load_config, load_dotenv
+from .config import (
+    BenchConfig,
+    ConfigError,
+    MetagraphConfig,
+    RunSettings,
+    load_config,
+    load_dotenv,
+)
 from .http import HostPacer, Http, Recorder, Replayer, build_client
 from .metagraph import MetagraphFailure, MetagraphSummary, display_network, fetch_summaries
+from .registry import (
+    PublishedOperation,
+    RegistryFailure,
+    check_endpoints,
+    read_registry,
+    unreadable_netuids,
+)
 from .report import build_report, finite_json, render_html
 from .runner import SuiteResult, run_suite, validate_suites
 
@@ -128,6 +142,18 @@ def _print_summary(report: dict[str, Any]) -> None:
             )
     for f in mg["failures"]:
         _out(f"  SN{f['netuid']}: could not read ({f['error']})")
+    reg = report.get("registry")
+    if reg:
+        _out(f"\n== services registry ({reg['network']})")
+        for c in reg["checks"]:
+            where = f"{c['method']} {c['url']}"
+            if c["status"] == "published":
+                who = "owner" if c["owner"] else "validator"
+                _out(f"  {c['target_id']:34s} published ({c['auth']}, {who}): {where}")
+            else:
+                _out(f"  {c['target_id']:34s} {c['status'].replace('_', ' ')}: {where}")
+        for f in reg["failures"]:
+            _out(f"  SN{f['netuid']}: {f['error']}")
 
 
 async def _run_suites(
@@ -173,6 +199,51 @@ def _without_network_secret(
     """Second line of defence: no failure text may carry the raw network URL."""
     shown = display_network(network)
     return [MetagraphFailure(f.netuid, f.error.replace(network, shown)) for f in failures]
+
+
+def _scrub_network(failures: Sequence[RegistryFailure], network: str) -> list[RegistryFailure]:
+    shown = display_network(network)
+    return [
+        RegistryFailure(f.netuid, f.error.replace(network, shown), f.document_url) for f in failures
+    ]
+
+
+def _registry_section(
+    suites: Sequence[SuiteResult], network: str, say: Any
+) -> dict[str, Any] | None:
+    """Every subnet target's endpoints checked against the chain's services registry."""
+    targets = [
+        (s.name, t.target_id, t.netuid, t.endpoints)
+        for s in suites
+        for t in s.targets
+        if t.netuid is not None and t.endpoints
+    ]
+    netuids = sorted({netuid for _, _, netuid, _ in targets})
+    if not netuids:
+        return None
+    say(f"registry: reading the services {len(netuids)} subnet(s) publish on chain")
+    found, failures = asyncio.run(read_registry(netuids, network, progress=say))
+    failures = _scrub_network(failures, network)
+    checks = check_endpoints(targets, found, unreadable_netuids(netuids, found, failures))
+    return {
+        "network": display_network(network),
+        "checks": [c.to_dict() for c in checks],
+        "subnets": [_registry_counts(n, found[n]) for n in netuids if n in found],
+        "failures": [
+            {"netuid": f.netuid, "error": f.error, "document_url": f.document_url} for f in failures
+        ],
+    }
+
+
+def _registry_counts(netuid: int, ops: Sequence[PublishedOperation]) -> dict[str, Any]:
+    return {
+        "netuid": netuid,
+        "publishers": len({op.publisher for op in ops}),
+        "operations": len(ops),
+        "open": sum(op.auth == "open" for op in ops),
+        "optional": sum(op.auth == "optional" for op in ops),
+        "hotkey": sum(op.auth == "hotkey" for op in ops),
+    }
 
 
 def _metagraph_netuids(cfg: BenchConfig, suites: Sequence[SuiteResult]) -> list[int]:
@@ -243,6 +314,16 @@ def cmd_run(args: argparse.Namespace) -> int:
                 # The suites are complete; keep them rather than lose the run.
                 interrupted = True
                 notes.append("Interrupted while reading metagraphs: that section is omitted.")
+    registry: dict[str, Any] | None = None
+    if cfg.registry.enabled and not args.no_registry and suites and not interrupted:
+        if args.replay:
+            notes.append("Registry check omitted: chain reads are not part of a recording.")
+        else:
+            try:
+                registry = _registry_section(suites, cfg.metagraph.network, say)
+            except KeyboardInterrupt:
+                interrupted = True
+                notes.append("Interrupted while reading the services registry: it is omitted.")
     if cfg.mode == "metagraph-only":
         notes.append("Metagraph-only mode: no subnet service was called.")
     settings = AnalysisSettings(
@@ -267,6 +348,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         config=_config_for_report(cfg, base, out_dir),
         started_at=started,
         notes=notes,
+        registry=registry,
     )
     json_path, html_path = _write(report, out_dir)
     if not args.quiet:
@@ -306,6 +388,56 @@ def cmd_metagraph(args: argparse.Namespace) -> int:
         _print_summary(report)
     print(f"\nwrote {_relative(json_path)} and {_relative(html_path)}")
     return 0 if summaries else 1
+
+
+def _operation_line(op: PublishedOperation) -> str:
+    return f"  {op.auth:8s} {op.method:6s} {op.url}  ({op.operation_id})"
+
+
+def cmd_services(args: argparse.Namespace) -> int:
+    try:
+        checked = MetagraphConfig(network=args.network, netuids=args.netuids)
+    except ValueError as exc:
+        raise ConfigError(f"invalid arguments: {exc}") from exc
+    network, netuids = checked.network, checked.netuids
+    say = _say(args.quiet or args.json)
+    found, failures = asyncio.run(read_registry(netuids, network, progress=say))
+    failures = _scrub_network(failures, network)
+    if args.open:
+        free = ("open", "optional")
+        found = {n: [op for op in ops if op.auth in free] for n, ops in found.items()}
+    if args.json:
+        data = {
+            "network": display_network(network),
+            "services": {str(n): [op.to_dict() for op in ops] for n, ops in found.items()},
+            "failures": [
+                {"netuid": f.netuid, "error": f.error, "document_url": f.document_url}
+                for f in failures
+            ],
+        }
+        print(json.dumps(data, indent=2))
+        return 0 if found else 1
+    for netuid in netuids:
+        if netuid not in found:
+            continue
+        ops = found[netuid]
+        _out(f"\nSN{netuid}: {len(ops)} operation(s)" + (" without a wallet" if args.open else ""))
+        by_doc: dict[tuple[str, bool], list[PublishedOperation]] = {}
+        for op in ops:
+            by_doc.setdefault((op.document_url, op.owner), []).append(op)
+        for (doc, owner), items in by_doc.items():
+            _out(f" {'owner' if owner else 'validator'} service {doc}")
+            for op in items:
+                _out(_operation_line(op))
+    for f in failures:
+        where = f" ({f.document_url})" if f.document_url else ""
+        _out(f"SN{f.netuid}: {f.error}{where}")
+    if not args.open:
+        _out(
+            "\nopen: no wallet or key; optional: free tier, signed for more; "
+            "hotkey: signed by a gamma-funded hotkey (costs TAO)."
+        )
+    return 0 if found else 1
 
 
 def cmd_adapters(_args: argparse.Namespace) -> int:
@@ -365,6 +497,11 @@ def build_parser() -> argparse.ArgumentParser:
     group.add_argument("--record", type=Path, help="save every HTTP exchange to this directory")
     group.add_argument("--replay", type=Path, help="replay a recording instead of the network")
     run.add_argument("--no-metagraph", action="store_true", help="skip the metagraph section")
+    run.add_argument(
+        "--no-registry",
+        action="store_true",
+        help="skip checking target endpoints against the on-chain services registry",
+    )
     run.add_argument("-q", "--quiet", action="store_true")
     run.set_defaults(func=cmd_run)
 
@@ -374,6 +511,18 @@ def build_parser() -> argparse.ArgumentParser:
     mg.add_argument("-o", "--out", default="reports/metagraph")
     mg.add_argument("-q", "--quiet", action="store_true")
     mg.set_defaults(func=cmd_metagraph)
+
+    sv = sub.add_parser(
+        "services", help="list the services subnets publish on chain, and their auth"
+    )
+    sv.add_argument("netuids", type=int, nargs="+")
+    sv.add_argument("--network", default="finney")
+    sv.add_argument(
+        "--open", action="store_true", help="only operations callable without a gamma-funded hotkey"
+    )
+    sv.add_argument("--json", action="store_true", help="machine-readable output")
+    sv.add_argument("-q", "--quiet", action="store_true")
+    sv.set_defaults(func=cmd_services)
 
     ad = sub.add_parser("adapters", help="list available adapters")
     ad.set_defaults(func=cmd_adapters)

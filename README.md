@@ -99,6 +99,8 @@ Other commands:
 | `subnetbench metagraph 1 19 64` | Same, netuids on the command line |
 | `subnetbench run --record DIR` / `--replay DIR` | Save every HTTP exchange, or rerun the analysis from a recording (labelled "FIXTURE REPLAY") |
 | `subnetbench run --suite bittensor-rpc --repeats 4` | One suite, fewer rounds |
+| `subnetbench services 19 64 [--open] [--json]` | What subnets publish in the on-chain services registry, and which operations need no wallet |
+| `subnetbench run --no-registry` | Skip the registry check at the end of a run |
 | `subnetbench adapters` | List adapters |
 | `subnetbench render report.json` | Rebuild the HTML from a JSON report |
 
@@ -109,6 +111,15 @@ Other commands:
 | `bittensor-rpc` | SN19 blockmachine (dynamic, EU, US East gateways), Opentensor public entrypoint, lite and archive nodes (baseline) | 8 read-only Subtensor JSON-RPC calls x 12 rounds | Known answers (genesis hash, block 5,000,000 hash, chain id, token symbol) and majority consensus for the runtime spec version |
 | `service-catalog` | SN64 Chutes, SN23 Trishool, SN28 SayGM, SN53 engy, SN91 Ephemeris, SN22 Desearch | The `open` operation from each subnet's on-chain services document, x 12 rounds | Payload matches the documented shape; prices extracted |
 | metagraph | every subnet above | Chain read | n/a: counts, emissions, Gini, top shares, effective miners |
+| services registry | every subnet target above | Chain read (bittensor SDK `services.discover`) | n/a: is each benchmarked endpoint an operation the subnet publishes on chain, and with what auth |
+
+Every endpoint a subnet target calls is checked against the subnet's
+on-chain services registry at the end of the run, so a hardcoded URL that
+drifts from what the subnet publishes is flagged instead of silently
+measured. On 2026-12-24, 7 of the 9 endpoints were published operations
+(all `open`, or `optional` for SN19's keyless tier, all from the subnet
+owner); the two that are not are SN19's EU and US East gateways, which
+blockmachine documents on its own site but not on chain.
 
 What the sample run found (one vantage point, 2026-12-22):
 
@@ -236,6 +247,7 @@ src/subnetbench/
   analysis.py    summaries, pairwise tests, ranking rule
   runner.py      scheduling and scoring
   metagraph.py   chain reads and concentration metrics
+  registry.py    on-chain services registry: discovery and endpoint checks
   report/        JSON and HTML
   http.py        timing, error classes, pacing, record and replay
 tasks/           task sets

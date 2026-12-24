@@ -27,6 +27,9 @@ class CatalogAdapter(Adapter):
     def summarise(self, payload: Any) -> dict[str, Any]:
         """Small summary of the payload. Must contain a boolean ``conforms`` key."""
 
+    def endpoints(self, kind: SuiteKind) -> tuple[tuple[str, str], ...]:
+        return (("GET", self.catalog_url),)
+
     async def fetch_catalog(self) -> tuple[dict[str, Any], float]:
         payload, latency = await self.http.get_json(self.catalog_url)
         try:

@@ -97,6 +97,10 @@ class OpenAIChatAdapter(CatalogAdapter):
     def pricing_note(self) -> str:
         return "Catalog is free. Chat is billed per token at the catalog price."
 
+    def endpoints(self, kind: SuiteKind) -> tuple[tuple[str, str], ...]:
+        catalog = (("GET", self.catalog_url),)
+        return (*catalog, ("POST", self.chat_url)) if kind == "chat" else catalog
+
     def summarise(self, payload: Any) -> dict[str, Any]:
         ids = self.model_ids(payload)
         prices = self.parse_prices(payload)

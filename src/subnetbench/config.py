@@ -94,10 +94,21 @@ class MetagraphConfig(_Strict):
         return sorted(set(v))
 
 
+class RegistryConfig(_Strict):
+    enabled: bool = Field(
+        True,
+        description=(
+            "Check every target endpoint against the chain's services registry "
+            "(read from the [metagraph] network)."
+        ),
+    )
+
+
 class BenchConfig(_Strict):
     run: RunSettings = Field(default_factory=RunSettings)
     suites: list[SuiteConfig] = Field(default_factory=list)
     metagraph: MetagraphConfig = Field(default_factory=MetagraphConfig)
+    registry: RegistryConfig = Field(default_factory=RegistryConfig)
     output_dir: Path = Path("reports/latest")
     mode: Literal["bench", "metagraph-only"] = "bench"
 

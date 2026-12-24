@@ -113,6 +113,7 @@ def build_report(
     started_at: datetime,
     finished_at: datetime | None = None,
     notes: Sequence[str] = (),
+    registry: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     finished = finished_at or datetime.now(UTC)
     suite_dicts = []
@@ -143,6 +144,7 @@ def build_report(
                         "status": t.status,
                         "skip_reason": t.skip_reason,
                         "facts": t.extra,
+                        "endpoints": [{"method": m, "url": u} for m, u in t.endpoints],
                     }
                     for t in suite.targets
                 ],
@@ -177,6 +179,7 @@ def build_report(
         },
         "suites": suite_dicts,
         "price_comparison": price_comparison(suites),
+        "registry": registry,
         "metagraph": {
             "network": metagraph_network,
             "subnets": [m.to_dict() for m in metagraph],

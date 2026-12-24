@@ -32,6 +32,9 @@ class JsonRpcAdapter(Adapter):
     def endpoint(self) -> str:
         """HTTPS URL that accepts JSON-RPC POSTs."""
 
+    def endpoints(self, kind: SuiteKind) -> tuple[tuple[str, str], ...]:
+        return (("POST", self.endpoint),)
+
     def cost_usd(self) -> float | None:
         """Money charged per request. Free endpoints return 0.0."""
         return 0.0

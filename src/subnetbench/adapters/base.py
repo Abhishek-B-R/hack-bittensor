@@ -83,6 +83,13 @@ class Adapter(ABC):
     def pricing_note(self) -> str:
         return ""
 
+    def endpoints(self, kind: SuiteKind) -> tuple[tuple[str, str], ...]:
+        """The service operations this target calls for a suite kind, as
+        ``(method, url)``. Each run checks them against the chain's services
+        registry (see :mod:`subnetbench.registry`). Helper reads such as a
+        pricing page or the services document itself are not listed."""
+        return ()
+
     async def prepare(self, kind: SuiteKind) -> None:  # noqa: B027 - optional hook
         """Called once before a suite. Raise :class:`MissingCredentials` to skip."""
 

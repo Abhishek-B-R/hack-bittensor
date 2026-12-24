@@ -80,3 +80,5 @@ class TargetInfo:
     status: str  # "ran" or "skipped"
     skip_reason: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
+    #: Service operations the target calls, as (method, url).
+    endpoints: tuple[tuple[str, str], ...] = ()

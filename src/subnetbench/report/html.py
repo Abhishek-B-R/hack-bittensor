@@ -76,6 +76,9 @@ nav.toc a { font-size: 13px; padding: 5px 10px; border-radius: 999px; background
 .pill { display: inline-block; font: 600 11px/1 var(--mono); padding: 4px 7px; border-radius: 6px;
         background: var(--accent-soft); color: var(--accent); margin-bottom: 8px; }
 .pill.base { background: var(--soft); color: var(--muted); }
+.pill.ok, .pill.warn { white-space: nowrap; }
+.pill.ok { background: var(--soft); color: var(--good); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
 .big { font-size: 30px; font-weight: 650; letter-spacing: -.02em; line-height: 1.1;
        font-variant-numeric: tabular-nums; margin-top: 10px; }
 .big small { font-size: 13px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
@@ -718,6 +721,76 @@ def _metagraph(mg: Mapping[str, Any]) -> str:
     return "".join(out)
 
 
+_REGISTRY_STATUS = {
+    "published": "Published on chain",
+    "not_published": "Not published",
+    "unknown": "Registry not read",
+}
+
+
+def _registry(reg: Mapping[str, Any] | None, suites: Sequence[Mapping[str, Any]]) -> str:
+    if not reg:
+        return ""
+    labels = {t["target_id"]: t["label"] for s in suites for t in s.get("targets", [])}
+    checks = reg.get("checks") or []
+    failures = reg.get("failures") or []
+    rows = []
+    for c in checks:
+        status = c.get("status")
+        label = _REGISTRY_STATUS.get(status, str(status))
+        if status == "published":
+            who = "subnet owner" if c.get("owner") else "validator"
+            detail = f"<code>{_e(c.get('operation_id'))}</code>, {_e(c.get('auth'))}, {who}"
+        else:
+            detail = _e(c.get("note"))
+        rows.append(
+            [
+                _e(f"SN{c.get('netuid')}"),
+                _e(labels.get(c.get("target_id"), c.get("target_id"))),
+                f"<code>{_e(c.get('method'))} {_e(c.get('url'))}</code>",
+                f'<span class="pill {"ok" if status == "published" else "warn"}">{_e(label)}</span>',
+                detail,
+            ]
+        )
+    published = sum(c.get("status") == "published" for c in checks)
+    subnets = reg.get("subnets") or []
+    counts = "; ".join(
+        f"SN{_e(s.get('netuid'))}: {_e(s.get('operations'))} operations, {_e(s.get('open'))} open"
+        for s in subnets
+    )
+    out = [
+        f"<h2 id=registry>Endpoints in the on-chain services registry "
+        f"<span class=muted>({_e(reg.get('network'))})</span></h2>",
+        f"<p>{published} of {len(checks)} benchmarked endpoints are operations their subnet "
+        "publishes on chain, read with the bittensor SDK at the end of this run. "
+        "<em>open</em> needs no wallet; <em>optional</em> is a free tier that a signed "
+        "request upgrades; <em>hotkey</em> must be signed by a gamma-funded hotkey. "
+        "An endpoint that is not published is called from the adapter's own source "
+        "(for example a regional gateway the subnet documents elsewhere).</p>",
+        _table(
+            [
+                ("Subnet", False),
+                ("Target", False),
+                ("Endpoint", False),
+                ("Status", False),
+                ("Operation, auth, publisher", False),
+            ],
+            rows,
+        ),
+    ]
+    if counts:
+        out.append(f"<p class=muted>Published operations: {counts}.</p>")
+    if failures:
+        lis = "".join(
+            f"<li>SN{_e(f.get('netuid'))}: {_e(f.get('error'))}"
+            + (f" (<code>{_e(f.get('document_url'))}</code>)" if f.get("document_url") else "")
+            + "</li>"
+            for f in failures
+        )
+        out.append(f"<p><strong>Registry problems:</strong></p><ul>{lis}</ul>")
+    return "".join(out)
+
+
 def _methods(meta: Mapping[str, Any]) -> str:
     a = meta["analysis"]
     return (
@@ -783,6 +856,7 @@ def render_html(report: Mapping[str, Any]) -> str:
         "<nav class=toc aria-label=Sections>"
         + ("<a href=#verdict>Verdict</a>" if suites else "")
         + "".join(f"<a href=#suite-{i}>{_e(s['name'])}</a>" for i, s in enumerate(suites))
+        + ("<a href=#registry>Registry</a>" if report.get("registry") else "")
         + ("<a href=#prices>Prices</a>" if report.get("price_comparison") else "")
         + ("<a href=#metagraph>Metagraphs</a>" if report.get("metagraph") else "")
         + ("<a href=#method>Method</a>" if suites else "")
@@ -811,6 +885,7 @@ def render_html(report: Mapping[str, Any]) -> str:
         s.get("kind") == "chat" and any(t.get("status") == "ran" for t in s.get("targets", []))
         for s in suites
     )
+    parts.append(_registry(report.get("registry"), suites))
     parts.append(_prices(report.get("price_comparison") or [], chat_ran))
     parts.append(_metagraph(report.get("metagraph") or {}))
     if suites:
