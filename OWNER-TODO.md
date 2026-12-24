@@ -82,11 +82,11 @@ Checkpoint #2 now. Dec 25 23:59 UTC+8 is Dec 25, 9:29 PM IST.
 
 Live site: https://subnetbench.abhishekbr.workers.dev (sample reports, no
 install). Redeploy after changing `site/`, from the repo root, with the
-Cloudflare profile for abhishek.br.work@gmail.com:
+your work Cloudflare profile:
 
 ```bash
 npx wrangler auth activate abhishek-br-work
-npx wrangler whoami   # must show abhishek.br.work@gmail.com
+npx wrangler whoami   # must show your work Cloudflare account
 npx wrangler deploy --name subnetbench --assets site --compatibility-date 2026-12-01
 ```
 
