@@ -2,7 +2,7 @@
 
 Five rounds, each with one focus. Every fix has a test unless noted.
 Baseline before the rounds: 196 tests, ruff and mypy strict clean.
-After: 227 tests, ruff, ruff format and mypy strict clean on Python 3.11
+After: 228 tests, ruff, ruff format and mypy strict clean on Python 3.11
 (SDK 11.3.8) and 3.13 (SDK 11.3.17).
 
 ## Round 1: the new registry code
@@ -76,4 +76,5 @@ minutes from a cloud machine (measured 3 min 2 s on a fresh clone), not four.
 | `subnetbench services 19 22 --open` on SDK 11.3.8 and 11.3.17 | Correct |
 | `subnetbench render reports/sample/report.json` | Byte-identical to the committed file (also run in CI) |
 | **Minor:** `services` printed the auth legend after a total failure | Now only when something was read |
+| **Bug (final fresh clone):** `subnetbench services 64 --open \| head -4` ended in a BrokenPipeError traceback | Fixed for every command: stops quietly with exit 141, like other Unix tools. Test: `test_closed_output_pipe_ends_quietly`, which fails without the fix |
 | SDK floor: README allowed `bittensor>=11.3.5`, which has no `bittensor.services` | Raised to 11.3.8 after checking every release from 11.3.5 to 11.3.16 |

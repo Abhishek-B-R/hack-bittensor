@@ -140,3 +140,22 @@ def test_dotenv_comments_and_empty_exports(tmp_path: Path, monkeypatch: pytest.M
         "has#hash",
         "filled",
     ]
+
+
+def test_closed_output_pipe_ends_quietly() -> None:
+    """``subnetbench adapters | head -1`` must not print a traceback."""
+    import subprocess
+    import sys
+
+    code = "import sys; from subnetbench.cli import main; sys.exit(main(['adapters']))"
+    # -u: unbuffered, so the failed write happens inside main(), as with a
+    # terminal pipe that closes mid-output.
+    proc = subprocess.Popen(
+        [sys.executable, "-u", "-c", code], stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    )
+    assert proc.stdout is not None and proc.stderr is not None
+    proc.stdout.close()  # the reader goes away before the first line
+    err = proc.stderr.read().decode()
+    proc.wait(timeout=60)
+    assert "Traceback" not in err and "BrokenPipe" not in err, err
+    assert proc.returncode == 141
