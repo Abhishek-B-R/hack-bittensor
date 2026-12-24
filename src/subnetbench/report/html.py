@@ -56,8 +56,9 @@ nav.toc a { font-size: 13px; padding: 5px 10px; border-radius: 999px; background
 .suitehead code { color: var(--fg); }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
 .tile { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px;
-        background: var(--soft); border-left-width: 4px; }
-.tile.held { border-left-color: var(--warn); } .tile.ranked { border-left-color: var(--good); }
+        background: var(--soft); }
+.tile.held .v { color: var(--fg); } .tile.ranked .v { color: var(--good); }
+.findings { margin: 4px 0 18px; padding-left: 20px; } .findings li { margin: 6px 0; }
 .tile .k { font-size: 12px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); }
 .tile .v { font-size: 18px; font-weight: 650; margin: 2px 0 4px; }
 .tile .r { font-size: 13px; color: var(--muted); }
@@ -115,9 +116,8 @@ tbody tr:last-child td { border-bottom: 0; }
 th { background: var(--soft); font-weight: 600; font-size: 12.5px; white-space: nowrap; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ok { color: var(--good); } .bad { color: var(--bad); } .warn { color: var(--warn); }
-.verdict { border-left: 3px solid var(--line); padding: 4px 14px; margin: 10px 0;
-           background: var(--card); border-radius: 0 10px 10px 0; }
-.verdict.ranked { border-color: var(--good); } .verdict.none { border-color: var(--warn); }
+.verdict { border: 1px solid var(--line); padding: 4px 14px; margin: 10px 0;
+           background: var(--card); border-radius: 10px; }
 code { font: 12.5px var(--mono); background: var(--soft); padding: 1px 5px; border-radius: 4px; }
 details { margin: 8px 0 14px; } summary { cursor: pointer; color: var(--accent); font-weight: 550; }
 .method li { margin: 6px 0; }
@@ -544,6 +544,61 @@ def _suite(suite: Mapping[str, Any], ci: str, idx: int) -> str:
     return "".join(out)
 
 
+def _when(iso: Any) -> str:
+    """``2026-12-22T16:07:31+00:00`` as ``22 Dec 2026, 16:07``; anything else unchanged."""
+    from datetime import datetime
+
+    try:
+        return datetime.fromisoformat(str(iso)).strftime("%d %b %Y, %H:%M").lstrip("0")
+    except ValueError:
+        return str(iso)
+
+
+def _findings(report: Mapping[str, Any]) -> str:
+    """Plain-language findings taken only from the measured data, no ranking implied."""
+    items: list[str] = []
+    for s in report["suites"]:
+        targets = {t["target_id"]: t for t in s["targets"]}
+        meds = []
+        for tid, summ in s["summaries"].items():
+            m = summ.get("latency_median_s")
+            if m and _f(m.get("estimate")) is not None and tid in targets:
+                meds.append((_f(m["estimate"]), tid))
+        if len(meds) >= 2:
+            meds.sort()
+            (lo, a), (hi, b) = meds[0], meds[-1]
+            sep = sum(
+                1
+                for c in s["verdicts"].get("latency", {}).get("comparisons", [])
+                if c.get("status") == "separated"
+            )
+            items.append(
+                f"<b>{_e(s['name'])}</b>: median latency runs from {_ms(lo)} ms "
+                f"({_e(targets[a]['label'])}) to {_ms(hi)} ms ({_e(targets[b]['label'])}); "
+                f"{sep} latency pairs are separated by a real margin."
+            )
+        cells: dict[tuple[str, str], list[float]] = {}
+        for o in s["observations"]:
+            if o["score"] is not None:
+                cells.setdefault((o["task_id"], o["target_id"]), []).append(o["score"])
+        for task in s["tasks"]:
+            means = {
+                tid: sum(v) / len(v) for (tk, tid), v in cells.items() if tk == task["id"] and v
+            }
+            fail = [targets[t]["label"] for t, m in means.items() if m <= 0.01 and t in targets]
+            ok = [targets[t]["label"] for t, m in means.items() if m >= 0.99 and t in targets]
+            if fail and ok:
+                items.append(
+                    f"<b>{_e(s['name'])}</b>: <code>{_e(task['id'])}</code> fails on every try "
+                    f"for {_e(', '.join(fail))} and always passes for {_e(', '.join(ok))}. "
+                    f"<span class=muted>{_e(task['description'])}</span>"
+                )
+    if not items:
+        return ""
+    lis = "".join(f"<li>{i}</li>" for i in items)
+    return f"<h3>Key findings</h3><ul class=findings>{lis}</ul>"
+
+
 def _ci_label(meta: Mapping[str, Any]) -> str:
     """``95% CI``, from the analysis settings the report was made with."""
     analysis = meta.get("analysis")
@@ -556,7 +611,8 @@ def _hero(report: Mapping[str, Any]) -> str:
     a = report["meta"]["analysis"]
     out = [
         '<section class="hero" id=verdict><h2>What the data supports</h2>'
-        '<p class="lede">A ranking is printed only when every pair of targets differs '
+        + _findings(report)
+        + '<p class="lede">A ranking is printed only when every pair of targets differs '
         "significantly, by a margin that matters, in the order shown. Otherwise the report "
         "says so and keeps only the statements it can defend.</p>"
     ]
@@ -574,10 +630,17 @@ def _hero(report: Mapping[str, Any]) -> str:
                 held.append((s["name"], metric, v["reason"]))
             sup = len(v.get("supported_statements") or [])
             unr = len(v.get("unresolved_pairs") or [])
+            if ranked:
+                headline = "Ranking supported"
+            elif sup:
+                headline = f"{sup} of {sup + unr} pairs separated"
+            else:
+                headline = "No ranking"
+
             out.append(
                 f'<div class="tile {"ranked" if ranked else "held"}">'
                 f"<div class=k>{_e(metric)}</div>"
-                f"<div class=v>{'Ranking supported' if ranked else 'No ranking'}</div>"
+                f"<div class=v>{headline}</div>"
                 f"<div class=r>{_e(v['reason'])}</div>"
                 f"<div class=n>{sup} supported statements, {unr} unresolved pairs</div></div>"
             )
@@ -834,8 +897,8 @@ def render_html(report: Mapping[str, Any]) -> str:
     source = meta["data_source"]
     if source == "live":
         banner = (
-            f'<div class="banner">Live measurement, {_e(meta["started_at"])} to '
-            f"{_e(meta['finished_at'])} UTC.</div>"
+            f'<div class="banner">Live measurement, {_e(_when(meta["started_at"]))} to '
+            f"{_e(_when(meta['finished_at']).split(', ')[-1])} UTC.</div>"
         )
     else:
         banner = (
