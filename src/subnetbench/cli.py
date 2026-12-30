@@ -1,4 +1,5 @@
-"""Command line interface: ``subnetbench run | metagraph | adapters | render``."""
+"""Command line interface: ``subnetbench run | check | metagraph | services | adapters |
+render``."""
 
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ from .config import (
     load_config,
     load_dotenv,
 )
+from .gates import GATE_FAILED_EXIT, Gates, evaluate
 from .http import HostPacer, Http, Recorder, Replayer, build_client
 from .metagraph import MetagraphFailure, MetagraphSummary, display_network, fetch_summaries
 from .registry import (
@@ -38,6 +40,31 @@ from .report import build_report, finite_json, render_html
 from .runner import SuiteResult, run_suite, validate_suites
 
 DEFAULT_CONFIG = Path("configs/bench.toml")
+
+#: Default configs and task sets copied into the wheel (pyproject force-include),
+#: so ``pipx install`` users can run without a clone.
+BUNDLED_ROOT = Path(__file__).resolve().parent / "_bundled"
+#: The checkout an editable install points at (``src/subnetbench`` -> repo root).
+_SOURCE_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _resolve_config(path: Path) -> tuple[Path, bool]:
+    """The config to load, and whether it is a bundled default.
+
+    A path that exists is used as given. ``configs/<name>.toml`` that does
+    not exist here falls back to the copy shipped with the package (or the
+    checkout of an editable install), so the documented commands work from
+    any folder.
+    """
+    if path.is_file() or path.is_absolute() or path.parent != Path("configs"):
+        return path, False
+    candidates = [BUNDLED_ROOT / "configs" / path.name]
+    if (_SOURCE_ROOT / "pyproject.toml").is_file():
+        candidates.append(_SOURCE_ROOT / "configs" / path.name)
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate, True
+    return path, False
 
 
 def _plain(text: str) -> str:
@@ -72,6 +99,10 @@ def _portable(path: Path, base: Path) -> str:
     working directory when inside one of them; otherwise ``<external>/name``.
     """
     resolved = path.resolve()
+    try:
+        return f"<bundled>/{resolved.relative_to(BUNDLED_ROOT).as_posix()}"
+    except ValueError:
+        pass
     for root in (_project_root(base), Path.cwd().resolve()):
         if root is None:
             continue
@@ -262,7 +293,11 @@ def _metagraph_netuids(cfg: BenchConfig, suites: Sequence[SuiteResult]) -> list[
 
 def cmd_run(args: argparse.Namespace) -> int:
     say = _say(args.quiet)
-    cfg = load_config(args.config)
+    gates = _gates(args)
+    config_path, bundled = _resolve_config(args.config)
+    cfg = load_config(config_path)
+    if bundled:
+        say(f"using the bundled {args.config.as_posix()} (none in this folder)")
     if args.repeats is not None:
         # The flag wins over both run.repeats and per-suite repeats.
         cfg = cfg.model_copy(
@@ -277,8 +312,14 @@ def cmd_run(args: argparse.Namespace) -> int:
         raise ConfigError("--suite, --record and --replay do not apply to metagraph-only mode")
     if cfg.mode == "bench" and not cfg.suites and not _metagraph_netuids(cfg, []):
         raise ConfigError("nothing to do: no suites and no metagraph netuids")
-    out_dir = Path(args.out) if args.out else cfg.output_dir
-    base = args.config.parent
+    if args.out:
+        out_dir = Path(args.out)
+    elif bundled:
+        # Never write next to the installed package: use ./reports/<name>.
+        out_dir = Path("reports") / cfg.output_dir.name
+    else:
+        out_dir = cfg.output_dir
+    base = config_path.parent
     loaded = load_dotenv()
     if loaded:
         say(f"loaded {len(loaded)} variable(s) from .env")
@@ -365,7 +406,47 @@ def cmd_run(args: argparse.Namespace) -> int:
     # Non-zero when nothing usable was measured (every attempt failed, or no
     # metagraph could be read), so scripts and CI notice a dead run.
     answered = any(o.available for s in suites for o in s.observations)
-    return 0 if answered or summaries else 1
+    if not (answered or summaries):
+        return 1
+    return _apply_gates(report, gates)
+
+
+def _gates(args: argparse.Namespace) -> Gates:
+    return Gates(
+        min_availability=args.min_availability,
+        fail_on_unpublished=args.fail_on_unpublished,
+    )
+
+
+def _apply_gates(report: dict[str, Any], gates: Gates) -> int:
+    if not gates.active:
+        return 0
+    result = evaluate(report, gates)
+    for note in result.notes:
+        _out(f"gate note: {_plain(note)}")
+    if result.passed:
+        _out("gates: passed")
+        return 0
+    for failure in result.failures:
+        _out(f"gate failed: {_plain(failure)}")
+    return GATE_FAILED_EXIT
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    gates = _gates(args)
+    if not gates.active:
+        raise ConfigError("nothing to check: pass --min-availability and/or --fail-on-unpublished")
+    return _apply_gates(_read_report(args.report), gates)
+
+
+def _read_report(path: str) -> dict[str, Any]:
+    try:
+        report = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"cannot read {path}: {exc}") from exc
+    if not isinstance(report, dict) or report.get("schema") != "subnetbench.report/1":
+        raise ConfigError(f"{path}: not a subnetbench report")
+    return report
 
 
 def cmd_metagraph(args: argparse.Namespace) -> int:
@@ -459,12 +540,7 @@ def cmd_adapters(_args: argparse.Namespace) -> int:
 
 
 def cmd_render(args: argparse.Namespace) -> int:
-    try:
-        report = json.loads(Path(args.report).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise ConfigError(f"cannot read {args.report}: {exc}") from exc
-    if not isinstance(report, dict) or report.get("schema") != "subnetbench.report/1":
-        raise ConfigError(f"{args.report}: not a subnetbench report")
+    report = _read_report(args.report)
     out = Path(args.out) if args.out else Path(args.report).with_suffix(".html")
     try:
         html = render_html(report)
@@ -485,6 +561,31 @@ def _repeats(text: str) -> int:
     if not 1 <= value <= 1000:
         raise argparse.ArgumentTypeError("must be between 1 and 1000")
     return value
+
+
+def _fraction(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from exc
+    if not 0.0 <= value <= 1.0:
+        raise argparse.ArgumentTypeError("must be between 0 and 1 (0.95 means 95%)")
+    return value
+
+
+def _add_gate_flags(p: argparse.ArgumentParser) -> None:
+    g = p.add_argument_group(f"gates (exit {GATE_FAILED_EXIT} when one fails)")
+    g.add_argument(
+        "--min-availability",
+        type=_fraction,
+        metavar="FRACTION",
+        help="fail if any target that ran answered less than this fraction (e.g. 0.95)",
+    )
+    g.add_argument(
+        "--fail-on-unpublished",
+        action="store_true",
+        help="fail if a benchmarked endpoint is not an operation its subnet publishes on chain",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -513,7 +614,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="skip checking target endpoints against the on-chain services registry",
     )
     run.add_argument("-q", "--quiet", action="store_true")
+    _add_gate_flags(run)
     run.set_defaults(func=cmd_run)
+
+    ck = sub.add_parser("check", help="apply pass/fail gates to a report.json (for CI and cron)")
+    ck.add_argument("report")
+    _add_gate_flags(ck)
+    ck.set_defaults(func=cmd_check)
 
     mg = sub.add_parser("metagraph", help="metagraph-only report for some subnets")
     mg.add_argument("netuids", type=int, nargs="+")

@@ -1,8 +1,13 @@
 # Final submission day: Tuesday 19 Jan 2027
 
-**Hard deadline: Tue 19 Jan 2027, 9:29 PM IST** (23:59 UTC+8, 15:59 UTC; the
-page's schedule data says `2027-01-19T15:59:00Z`). Aim to be done by
-**6:00 PM IST**. Winners: Sat 23 Jan 2027, 9:29 PM IST.
+**Deadline: Tue 19 Jan 2027. Plan for 1:29 PM IST, submit by 12:30 PM IST.**
+The page disagrees with itself. Its rules text says rosters lock at "Jan 19,
+2027, 11:59PM (UTC+8)" (9:29 PM IST), and on 2026-12-24 its schedule data
+read `2027-01-19T15:59:00Z` (also 9:29 PM IST). But re-read on 2026-12-30,
+the schedule as shown says the submission window ends "Jan 19, 2027 15:59"
+under "All schedules and deadlines are in UTC+8", which would be 1:29 PM
+IST. Until the organisers answer (OWNER-TODO section 3), the earlier time
+is the deadline. Winners: Sat 23 Jan 2027.
 
 Paste-ready text for every field: `OWNER-TODO.md` section 1. Video script:
 section 2. Site redeploy commands: section 0. Never commit `.env` or any
@@ -10,13 +15,15 @@ wallet file.
 
 ## Before the day (by Mon 18 Jan, 9 PM IST)
 
+- [ ] Checkpoint #3 (Build in Public) posted before Fri 15 Jan, 1:29 PM IST
+      (OWNER-TODO section 0b).
 - [ ] Organisers answered the Checkpoint #1 question (OWNER-TODO section 3)?
       If they asked for anything, it is done.
 - [ ] GitHub Actions tab: CI enabled and the latest run on `main` is green.
       If Actions cannot be enabled, delete the badge line at the top of the
       README.
-- [ ] Site redeployed so `/sample-2026-12-24/report` is live (section 0
-      commands), then open all three report links from the README.
+- [ ] Site redeployed so `/sample-2026-12-30/report` is live (section 0
+      commands), then open all four report links from the README.
 - [ ] Demo video recorded (2 to 3 min), uploaded as YouTube Unlisted, link
       opens in a private window.
 
@@ -24,16 +31,16 @@ wallet file.
 
 | Time | Step | Done when |
 | --- | --- | --- |
-| 10:00 AM | `git pull`, then `pip install -e '.[dev]'` and `pytest && ruff check src tests && mypy` | All green |
-| 10:30 AM | Optional fresh sample from a cloud machine: `subnetbench run --out reports/sample-2027-01-19`. Only if you will also update the README figures and the site the same day | Report reviewed, or skipped on purpose |
-| 12:00 PM | If a new sample was made: copy it into `site/`, add it to `site/index.html` and the freshness tests, redeploy, commit, push | Live link works |
-| 1:00 PM | Final read of the README top section and `docs/PITCH.md` on GitHub (rendered) | No stale numbers or dates |
-| 2:00 PM | Open HackQuest, project page, fill every field from section 1. Track: Developer Tools & Infrastructure. Do not claim the Build with Bittensor Subnets bonus unless the chat suite was run with real credentials and committed | All fields filled |
-| 3:00 PM | Paste repository, live demo, video and pitch links; tick the pre-existing work disclosure (none) | Preview shows all links |
-| 4:00 PM | **Submit.** Screenshot the confirmation | Screenshot saved |
-| 4:15 PM | Open the public project page in a private window: links work, video plays | Checked |
-| 6:00 PM | Buffer ends. Do not change the repository after submitting unless a link is broken | Done |
-| 9:29 PM | Hard deadline | |
+| 8:30 AM | `git pull`, then `pip install -e '.[dev]'` and `pytest && ruff check src tests && mypy` | All green |
+| 8:45 AM | Optional fresh sample from a cloud machine: `subnetbench run --out reports/sample-2027-01-19`. Only if you will also update the README figures and the site the same morning | Report reviewed, or skipped on purpose |
+| 9:30 AM | If a new sample was made: copy it into `site/`, add it to `site/index.html` and the freshness tests, redeploy, commit, push | Live link works |
+| 10:00 AM | Final read of the README top section and `docs/PITCH.md` on GitHub (rendered) | No stale numbers or dates |
+| 10:30 AM | Open HackQuest, project page, fill every field from section 1. Track: Developer Tools & Infrastructure. Do not claim the Build with Bittensor Subnets bonus unless the chat suite was run with real credentials and committed | All fields filled |
+| 11:30 AM | Paste repository, live demo, video and pitch links; tick the pre-existing work disclosure (none) | Preview shows all links |
+| **12:30 PM** | **Submit.** Screenshot the confirmation | Screenshot saved |
+| 12:45 PM | Open the public project page in a private window: links work, video plays | Checked |
+| 1:29 PM | Earliest possible deadline (schedule's 15:59 UTC+8). Do not change the repository after submitting unless a link is broken | Done |
+| 9:29 PM | Latest possible deadline (rules' 11:59 PM UTC+8) | |
 
 ## If something breaks
 

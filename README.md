@@ -35,6 +35,13 @@ run checked every benchmarked endpoint against the chain's services
 registry: 7 of 9 are operations their subnet publishes on chain; SN19's EU
 and US East gateways are not.
 
+On 2026-12-30 ([fourth sample](reports/sample-2026-12-30/report.html)) a
+published endpoint went down: SN91's on-chain `open` operation answered
+HTTP 503 on all 12 calls while the other five open subnet endpoints
+answered every call. `subnetbench check report.json --min-availability 0.95`
+exits 3 and names it, which is what a subnet owner's daily CI job needs
+([example workflow](docs/examples/monitor-workflow.yml)).
+
 ## Two minutes, nothing to run
 
 1. Open the [live sample report](https://subnetbench.abhishekbr.workers.dev/sample/report).
@@ -45,7 +52,10 @@ and US East gateways are not.
    and compare the two verdicts.
 4. In the [2026-12-24 report](https://subnetbench.abhishekbr.workers.dev/sample-2026-12-24/report),
    open "Endpoints in the on-chain services registry".
-5. Skim [docs/ADAPTERS.md](docs/ADAPTERS.md): a new subnet is one small file.
+5. In the [2026-12-30 report](https://subnetbench.abhishekbr.workers.dev/sample-2026-12-30/report),
+   find SN91 at 0 of 12 available: a published endpoint that was down.
+6. Skim [docs/ADAPTERS.md](docs/ADAPTERS.md): a new subnet is one small file,
+   in this repository or in your own package.
 
 ## Pre-existing work
 
@@ -76,17 +86,23 @@ JSON file.
 
 ## Install
 
-Python 3.11 or newer.
+Python 3.11 or newer. From a clone:
 
 ```bash
 pip install -e .
 ```
 
+Or without a clone (the default configs and task sets ship in the package,
+so `subnetbench run` works from any folder and writes to `./reports/latest`):
+
+```bash
+pipx install git+https://github.com/Abhishek-B-R/hack-bittensor
+```
+
 This installs the `subnetbench` command and the official `bittensor` SDK
 (used for metagraph reads and btauth signing). For development, use
-`pip install -e '.[dev]'`. Run it from a clone: the default configs
-(`configs/`) and task sets (`tasks/`) live in the repository, not in the
-installed package.
+`pip install -e '.[dev]'`. A `configs/<name>.toml` in the current folder
+always wins over the bundled copy, so you can edit the defaults freely.
 
 ## Run
 
@@ -99,9 +115,11 @@ cloud machine and up to roughly fifteen from a slow or distant connection
 (requests to one host are spaced one second apart), prints a summary and writes `reports/latest/report.html` and
 `reports/latest/report.json`. Committed examples from real runs are in
 [reports/sample/](reports/sample/report.html),
-[reports/sample-india/](reports/sample-india/report.html) and
+[reports/sample-india/](reports/sample-india/report.html),
 [reports/sample-2026-12-24/](reports/sample-2026-12-24/report.html) (the
-first with the registry section).
+first with the registry section) and
+[reports/sample-2026-12-30/](reports/sample-2026-12-30/report.html) (SN91
+down).
 
 Other commands:
 
@@ -114,7 +132,9 @@ Other commands:
 | `subnetbench run --suite bittensor-rpc --repeats 4` | One suite, fewer rounds |
 | `subnetbench services 19 64 [--open] [--json]` | What subnets publish in the on-chain services registry, and which operations need no wallet |
 | `subnetbench run --no-registry` | Skip the registry check at the end of a run |
-| `subnetbench adapters` | List adapters |
+| `subnetbench run --min-availability 0.95 --fail-on-unpublished` | Same run, then exit 3 if a target answered under 95% or an endpoint is not published on chain |
+| `subnetbench check report.json --min-availability 0.95` | The same gates on a saved report |
+| `subnetbench adapters` | List adapters (built-in and installed packages) |
 | `subnetbench render report.json` | Rebuild the HTML from a JSON report |
 
 ## What the default run measures
@@ -166,6 +186,24 @@ What the sample run found (one vantage point, 2026-12-22):
 * Incentive is highly concentrated on most of these subnets: SN23 pays one
   miner, SN91 behaves like 2.3 equal miners, while SN22 spreads incentive
   across 244 earning miners (Gini 0.13).
+
+## Use it as a monitor (CI or cron)
+
+Exit codes are a contract: `0` ran (and every gate passed), `1` nothing
+answered, `2` bad config or arguments, `3` a gate failed, `130`
+interrupted, `141` the output pipe closed (`| head`). Two gates exist, both literal so a failing job says which
+target and which threshold:
+
+* `--min-availability FRACTION`: every target that ran answered at least
+  this fraction of its calls.
+* `--fail-on-unpublished`: every benchmarked endpoint is an operation its
+  subnet publishes in the on-chain services registry. An endpoint whose
+  registry could not be read is printed as a note, not a failure, because a
+  chain outage says nothing about the subnet.
+
+The report is written before the gates run, so a failed job still has it.
+[docs/examples/monitor-workflow.yml](docs/examples/monitor-workflow.yml) is a
+daily GitHub Actions job that does this and keeps the report as an artifact.
 
 ## How the statistics work
 
@@ -251,7 +289,9 @@ costed. Submit to Track 3 only after running and committing that.
 
 Each subnet is one adapter file in `src/subnetbench/adapters/`. A new
 JSON-RPC, catalog or OpenAI-compatible subnet takes about 30 lines; see
-[docs/ADAPTERS.md](docs/ADAPTERS.md). Task sets are TOML files in `tasks/`;
+[docs/ADAPTERS.md](docs/ADAPTERS.md). A subnet team can also ship its
+adapter as its own package through the `subnetbench.adapters` entry point
+group, without a fork (ADAPTERS.md section 7). Task sets are TOML files in `tasks/`;
 configs are TOML files in `configs/`, validated with pydantic (unknown keys
 are errors).
 
@@ -265,6 +305,7 @@ src/subnetbench/
   runner.py      scheduling and scoring
   metagraph.py   chain reads and concentration metrics
   registry.py    on-chain services registry: discovery and endpoint checks
+  gates.py       pass/fail gates for CI and cron (exit code 3)
   report/        JSON and HTML
   http.py        timing, error classes, pacing, record and replay
 tasks/           task sets

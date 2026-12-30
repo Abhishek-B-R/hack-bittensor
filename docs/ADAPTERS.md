@@ -149,3 +149,27 @@ subnetbench run -c my_config.toml --record tests/fixtures/sn99 --no-metagraph
 Then replay it in a test, as `tests/test_sn19_adapter.py` does: build an
 `Http` with `Replayer(path)`, run the suite and assert on observations. Read
 the recording before committing it; it contains response bodies.
+
+## 7. Ship it as its own package (no fork needed)
+
+An adapter does not have to live in this repository. Any installed package
+can register adapters through the `subnetbench.adapters` entry point group,
+each entry naming an `Adapter` subclass:
+
+```toml
+# pyproject.toml of your package, e.g. subnetbench-sn99
+[project]
+name = "subnetbench-sn99"
+dependencies = ["subnetbench"]
+
+[project.entry-points."subnetbench.adapters"]
+sn99_example = "subnetbench_sn99:Example"
+```
+
+After `pip install subnetbench-sn99`, `subnetbench adapters` lists
+`sn99_example` and any config can use `{ adapter = "sn99_example" }`. Use
+the relative imports above as absolute ones
+(`from subnetbench.adapters._catalog import CatalogAdapter`). Two rules,
+both enforced at load time with a clear error: the entry must be an
+`Adapter` subclass, and its `name` must not collide with a built-in or
+another package's adapter. Covered by `tests/test_gates.py`.

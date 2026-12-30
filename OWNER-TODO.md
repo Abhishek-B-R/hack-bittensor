@@ -1,9 +1,56 @@
 # Owner to-do
 
-Nothing below has been done. No account was created, nothing was submitted
-or posted, and no money or tokens were spent.
+Nothing below has been done by these sessions. No account was created,
+nothing was submitted or posted, and no money or tokens were spent.
 
-## 0. Urgent: Checkpoint #2 closes Dec 25 2026, 23:59 UTC+8 (Dec 25, 9:29 PM IST)
+## Next, in order (updated 2026-12-30)
+
+1. **Redeploy the site** (commands at the end of section 0) so
+   `/sample-2026-12-30/report` goes live. On 2026-12-30 the home page and
+   the other three reports answered 200; that one answers 404 until you
+   redeploy.
+2. **Enable GitHub Actions** (section 4). On 2026-12-30 commit `eb9bd88`
+   on `main` still had zero check runs, so the README badge shows no status.
+3. **Checkpoint #3, Build in Public: closes Fri 15 Jan 2027** (section 0b,
+   post text ready). Do it this week; it is one post.
+4. **Submit early on 19 Jan: by 12:30 PM IST**, not 4 PM. The page's
+   schedule shows the submission window ending "Jan 19 2027 15:59 (UTC+8)"
+   while its rules text says "11:59PM (UTC+8)". If the first is right, the
+   deadline is 1:29 PM IST. `internal/SUBMIT-DAY.md` now plans for that.
+5. Optional on GitHub, repository settings: set the "Website" field to
+   https://subnetbench.abhishekbr.workers.dev and add topics `bittensor`,
+   `benchmark`, `subnet` (both are empty today).
+
+## 0b. Checkpoint #3: Build in Public (Social Media Showcase)
+
+Window on the hackathon page: Dec 28 2026 16:00 to **Jan 15 2027 15:59
+(UTC+8)**, which is Jan 15, 1:29 PM IST. The page gives no form or format
+here; check the HackQuest checkpoint tab for the exact submission link when
+you post. Separately, each track's five $100 Community Prizes "are
+determined by community voting on the platform", so a public post that
+links the project page helps there too.
+
+Draft post for X (edit freely; attach `docs/report-desktop.png` or a short
+screen recording of `subnetbench check` failing):
+
+> Building subnetbench for the Bittensor Global Hackathon: a CLI that
+> benchmarks subnet services and refuses rankings the data does not support.
+>
+> Today it caught a real outage: SN91's on-chain open endpoint answered
+> HTTP 503 on all 12 calls. `subnetbench check report.json
+> --min-availability 0.95` exits 3 and names it, so a subnet team can run it
+> daily in CI.
+>
+> No TAO or wallet needed. Report: https://subnetbench.abhishekbr.workers.dev
+> Code: https://github.com/Abhishek-B-R/hack-bittensor
+
+Check before posting: SN91 may have recovered by then, so keep "today" only
+if you post on the day you rerun it, or write "on Dec 30".
+
+## 0. Checkpoint #2 (closed Dec 25 2026, 23:59 UTC+8)
+
+Kept for the record. If you submitted it, nothing more to do. If you did
+not, mention it in the organiser question in section 3.
 
 Form: https://xsxo494365r.typeform.com/to/tUCKuQgw
 
@@ -141,6 +188,11 @@ report shows all of it, and declines a full ranking. Two days later the EU
 gateway was 14 to 18 ms faster than the Opentensor nodes, which is why the
 report gives intervals and never a ranking from one run; that run also
 showed that SN19's EU and US East gateways are not published on chain.
+On 2026-12-30 SN91's published endpoint answered HTTP 503 on every call;
+`subnetbench check --min-availability 0.95` exits 3 on it, so subnet teams
+can run the tool as a daily CI monitor (example workflow in the
+repository). It installs without a clone (`pipx install git+...`), and
+subnet teams can ship adapters as their own packages through entry points.
 
 **How it uses Bittensor**
 
@@ -216,33 +268,39 @@ Solo (fill in your HackQuest profile).
    * Metagraph: SN23 pays one miner, SN22 spreads incentive over 244.
    * Second report (laptop in India): same code, RPC medians 760 to 1001 ms,
      SN19 not faster. "Latency belongs to a vantage point."
-5. **2:10 Extensibility (30 s).** Show `btcli service show --netuid 19`,
+5. **2:00 Monitoring (10 s).** `subnetbench check
+   reports/sample-2026-12-30/report.json --min-availability 0.95`: exit 3,
+   "SN91 Ephemeris 0 of 12". "A subnet team runs this daily in CI."
+6. **2:10 Extensibility (30 s).** Show `btcli service show --netuid 19`,
    then `src/subnetbench/adapters/sn19_blockmachine.py` and
-   `docs/ADAPTERS.md`: one file per subnet.
-6. **2:40 Reproducibility (15 s).** `pytest` passing; mention record and
+   `docs/ADAPTERS.md`: one file per subnet, or its own package.
+7. **2:40 Reproducibility (15 s).** `pytest` passing; mention record and
    replay, and that the tests replay real SN19 traffic.
-7. **2:55 Close (5 s).** "With credentials, the same harness compares chat
+8. **2:55 Close (5 s).** "With credentials, the same harness compares chat
    inference across four subnets. MIT licensed."
 
 ## 3. Question for the organisers
 
-Send in the hackathon Discord or the HackQuest contact channel:
+Send in the hackathon Discord or the HackQuest contact channel (the
+version below is current as of 2026-12-30; if you already sent the earlier
+one and got an answer, send only the last question):
 
 > Hi, I am building subnetbench for the Developer Tools & Infrastructure
 > track (repository: https://github.com/Abhishek-B-R/hack-bittensor). I
-> missed Checkpoint #1 (Project Proposal, closed Dec 9) and am submitting
-> Checkpoint #2 before it closes on Dec 25. Is a project that missed
-> Checkpoint #1 still eligible for judging and prizes? If so, would you like
-> me to send the proposal content (description, architecture, integration
-> plan, roadmap) now, and where? Thank you.
+> missed Checkpoint #1 (Project Proposal, closed Dec 9). Is a project that
+> missed a checkpoint still eligible for judging and prizes? If so, would
+> you like me to send the proposal content (description, architecture,
+> integration plan, roadmap) now, and where? Also, the schedule shows the
+> final submission closing Jan 19 at 15:59 (UTC+8) while the rules say
+> 11:59 PM (UTC+8). Which one is the deadline? Thank you.
 
-## 4. Before final submission (deadline Jan 19 2027, 23:59 UTC+8 = 9:29 PM IST)
+## 4. Before final submission (Jan 19 2027: 1:29 PM IST if the schedule's 15:59 UTC+8 is right, 9:29 PM IST if the rules' 11:59 PM UTC+8 is)
 
 The step-by-step plan for the day is in `internal/SUBMIT-DAY.md`.
 
-* Redeploy the site (commands in section 0). Since 2026-12-24 the README
-  links to `/sample-2026-12-24/report`, which exists in `site/` but is not
-  live until you redeploy.
+* Redeploy the site (commands in section 0). Since 2026-12-30 the README
+  links to `/sample-2026-12-30/report`, which exists in `site/` but is not
+  live until you redeploy (`/sample-2026-12-24/report` is already live).
 * Open the repository's Actions tab on GitHub. The CI workflow was pushed on
   2026-12-24 but GitHub had started no run by the end of that session. If
   Actions is disabled, enable it, then use "Run workflow" on CI once and

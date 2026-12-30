@@ -1,0 +1,40 @@
+# Example: a daily subnet service check in GitHub Actions.
+#
+# Copy this file to .github/workflows/subnet-monitor.yml in your own
+# repository (a subnet's repo, an app that depends on a subnet, a validator
+# toolbox). Each day it benchmarks the default targets, keeps the HTML and
+# JSON report as a build artifact, and fails the job (so GitHub emails you)
+# when a target answered less than 95% of its calls or a benchmarked
+# endpoint is no longer published in the on-chain services registry.
+#
+# No wallet, key or TAO is needed. To benchmark your own targets, commit a
+# config next to this file and add `-c path/to/your.toml`.
+
+name: subnet-monitor
+
+on:
+  schedule:
+    - cron: "17 6 * * *"   # daily, 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install subnetbench
+        run: pip install "git+https://github.com/Abhishek-B-R/hack-bittensor"
+      - name: Benchmark and gate
+        run: subnetbench run --min-availability 0.95 --fail-on-unpublished
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: subnetbench-report
+          path: reports/latest/
