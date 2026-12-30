@@ -154,7 +154,7 @@ Other commands:
 | `subnetbench services 91 --toml > sn91.toml` | A runnable config for every open GET operation those subnets publish (generic `open_endpoint` adapter) |
 | `subnetbench run --no-registry` | Skip the registry check at the end of a run |
 | `subnetbench run --min-availability 0.95 --fail-on-unpublished` | Same run, then exit 3 if a target answered under 95% or an endpoint is not published on chain |
-| `subnetbench check report.json --min-availability 0.95` | The same gates on a saved report |
+| `subnetbench check report.json --max-median-latency-ms 500` | The same gates on a saved report |
 | `subnetbench adapters` | List adapters (built-in and installed packages) |
 | `subnetbench render report.json` | Rebuild the HTML from a JSON report |
 
@@ -212,11 +212,15 @@ What the sample run found (one vantage point, 2026-12-22):
 
 Exit codes are a contract: `0` ran (and every gate passed), `1` nothing
 answered, `2` bad config or arguments, `3` a gate failed, `130`
-interrupted, `141` the output pipe closed (`| head`). Two gates exist, both literal so a failing job says which
+interrupted, `141` the output pipe closed (`| head`). Three gates exist, all literal so a failing job says which
 target and which threshold:
 
 * `--min-availability FRACTION`: every target that ran answered at least
   this fraction of its calls.
+* `--max-median-latency-ms MS`: every target that answered has a median
+  latency at or below `MS` (a target that never answered has no latency;
+  the availability gate catches it). Latency depends on where the job
+  runs, so set the threshold from a few runs on the same runner.
 * `--fail-on-unpublished`: every benchmarked endpoint is an operation its
   subnet publishes in the on-chain services registry. An endpoint whose
   registry could not be read is printed as a note, not a failure, because a

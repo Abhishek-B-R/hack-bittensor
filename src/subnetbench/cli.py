@@ -7,6 +7,7 @@ import argparse
 import asyncio
 import json
 import logging
+import math
 import os
 import sys
 import unicodedata
@@ -424,6 +425,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 def _gates(args: argparse.Namespace) -> Gates:
     return Gates(
         min_availability=args.min_availability,
+        max_median_latency_ms=args.max_median_latency_ms,
         fail_on_unpublished=args.fail_on_unpublished,
     )
 
@@ -445,7 +447,10 @@ def _apply_gates(report: dict[str, Any], gates: Gates) -> int:
 def cmd_check(args: argparse.Namespace) -> int:
     gates = _gates(args)
     if not gates.active:
-        raise ConfigError("nothing to check: pass --min-availability and/or --fail-on-unpublished")
+        raise ConfigError(
+            "nothing to check: pass --min-availability, --max-median-latency-ms "
+            "and/or --fail-on-unpublished"
+        )
     return _apply_gates(_read_report(args.report), gates)
 
 
@@ -616,6 +621,16 @@ def _fraction(text: str) -> float:
     return value
 
 
+def _milliseconds(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from exc
+    if not math.isfinite(value) or value <= 0 or value > 600_000:
+        raise argparse.ArgumentTypeError(f"must be above 0 and at most 600000 ms: {text!r}")
+    return value
+
+
 def _add_gate_flags(p: argparse.ArgumentParser) -> None:
     g = p.add_argument_group(f"gates (exit {GATE_FAILED_EXIT} when one fails)")
     g.add_argument(
@@ -623,6 +638,12 @@ def _add_gate_flags(p: argparse.ArgumentParser) -> None:
         type=_fraction,
         metavar="FRACTION",
         help="fail if any target that ran answered less than this fraction (e.g. 0.95)",
+    )
+    g.add_argument(
+        "--max-median-latency-ms",
+        type=_milliseconds,
+        metavar="MS",
+        help="fail if any target's median latency is above this many milliseconds",
     )
     g.add_argument(
         "--fail-on-unpublished",

@@ -6,6 +6,9 @@ which threshold:
 
 * ``min_availability``: every target that ran must have answered at least
   this fraction of its attempts (the point estimate, not the interval).
+* ``max_median_latency_ms``: every target with latency data must have a
+  median at or below this many milliseconds (the point estimate). A target
+  that never answered has no latency; the availability gate covers it.
 * ``fail_on_unpublished``: every benchmarked endpoint must be an operation
   its subnet publishes in the on-chain services registry. An endpoint whose
   registry could not be read (status ``unknown``) is reported but does not
@@ -25,11 +28,16 @@ GATE_FAILED_EXIT = 3
 @dataclass(frozen=True, slots=True)
 class Gates:
     min_availability: float | None = None
+    max_median_latency_ms: float | None = None
     fail_on_unpublished: bool = False
 
     @property
     def active(self) -> bool:
-        return self.min_availability is not None or self.fail_on_unpublished
+        return (
+            self.min_availability is not None
+            or self.max_median_latency_ms is not None
+            or self.fail_on_unpublished
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,6 +78,24 @@ def evaluate(report: Mapping[str, Any], gates: Gates) -> GateResult:
                     )
         if not checked:
             failures.append("availability gate: no target was measured")
+    if gates.max_median_latency_ms is not None:
+        limit_ms = gates.max_median_latency_ms
+        measured = 0
+        for suite in report.get("suites", []):
+            labels = _labels(suite)
+            for tid, summary in suite.get("summaries", {}).items():
+                median = summary.get("latency_median_s")
+                if not median:
+                    continue
+                measured += 1
+                median_ms = median["estimate"] * 1000
+                if median_ms > limit_ms:
+                    failures.append(
+                        f"median latency {median_ms:.0f} ms above {limit_ms:g} ms: "
+                        f"{labels.get(tid, tid)} ({suite['name']})"
+                    )
+        if not measured:
+            failures.append("latency gate: no target has latency data")
     if gates.fail_on_unpublished:
         reg = report.get("registry")
         if not reg:

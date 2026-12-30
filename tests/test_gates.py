@@ -102,6 +102,45 @@ def test_check_command_exit_codes(capsys: pytest.CaptureFixture[str]) -> None:
     assert "gates: passed" in capsys.readouterr().out
 
 
+def test_latency_gate_names_slow_targets_on_the_india_run() -> None:
+    india = _report("sample-india")
+    assert evaluate(india, Gates(max_median_latency_ms=1100)).passed
+    result = evaluate(india, Gates(max_median_latency_ms=950))
+    # Medians on that run: SN19 dynamic 975 ms and US East 1001 ms; all else below.
+    assert len(result.failures) == 2
+    assert any(f.startswith("median latency 975 ms above 950 ms: SN19") for f in result.failures)
+    assert any(f.startswith("median latency 1001 ms above 950 ms") for f in result.failures)
+
+
+def test_latency_gate_skips_targets_that_never_answered() -> None:
+    dec30 = _report("sample-2026-12-30")
+    # SN91 answered 0 of 12 there, so it has no latency; the other medians are
+    # 14 to 201 ms. The gate passes; only the availability gate catches SN91.
+    assert evaluate(dec30, Gates(max_median_latency_ms=250)).passed
+    both = evaluate(dec30, Gates(min_availability=0.95, max_median_latency_ms=250))
+    assert len(both.failures) == 1 and "SN91" in both.failures[0]
+
+
+def test_latency_gate_with_no_latency_data_fails() -> None:
+    empty = {"suites": [{"name": "s", "targets": [], "summaries": {}}]}
+    result = evaluate(empty, Gates(max_median_latency_ms=100))
+    assert result.failures == ("latency gate: no target has latency data",)
+
+
+@pytest.mark.parametrize("value", ["0", "-5", "nan", "inf", "x", "600001"])
+def test_latency_gate_flag_is_validated(value: str) -> None:
+    report = str(REPORTS / "sample" / "report.json")
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["check", report, "--max-median-latency-ms", value])
+    assert exc.value.code == 2
+
+
+def test_check_command_latency_gate_exit_code(capsys: pytest.CaptureFixture[str]) -> None:
+    india = str(REPORTS / "sample-india" / "report.json")
+    assert cli.main(["check", india, "--max-median-latency-ms", "950"]) == GATE_FAILED_EXIT
+    assert capsys.readouterr().out.count("gate failed: median latency") == 2
+
+
 def test_check_command_needs_a_gate(capsys: pytest.CaptureFixture[str]) -> None:
     report = str(REPORTS / "sample" / "report.json")
     assert cli.main(["check", report]) == 2
