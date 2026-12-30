@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import os
 import tomllib
-from pathlib import Path
+from collections.abc import Sequence
+from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -126,12 +127,30 @@ class BenchConfig(_Strict):
         return self
 
 
+#: Prefix of a task-set path that names a file shipped with the package, e.g.
+#: ``tasks = "<bundled>/tasks/service_catalog.toml"``; the same form reports use.
+BUNDLED_PREFIX = "<bundled>/"
+
+
 def _resolve(base: Path, p: Path) -> Path:
     return p if p.is_absolute() else (base / p).resolve()
 
 
-def load_config(path: Path) -> BenchConfig:
-    """Load and validate a config file. Relative paths resolve against its folder."""
+def _resolve_bundled(text: str, roots: Sequence[Path], where: Path) -> Path:
+    rel = PurePosixPath(text.removeprefix(BUNDLED_PREFIX))
+    if rel.is_absolute() or ".." in rel.parts or not rel.parts:
+        raise ConfigError(f"{where}: invalid bundled path {text!r}")
+    for root in roots:
+        candidate = root.joinpath(*rel.parts)
+        if candidate.is_file():
+            return candidate.resolve()
+    raise ConfigError(f"{where}: {text!r} is not a file shipped with subnetbench")
+
+
+def load_config(path: Path, bundled_roots: Sequence[Path] = ()) -> BenchConfig:
+    """Load and validate a config file. Relative paths resolve against its folder;
+    a task-set path starting with ``<bundled>/`` resolves against ``bundled_roots``
+    (the package's shipped files, then an editable install's checkout)."""
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
@@ -148,7 +167,14 @@ def load_config(path: Path) -> BenchConfig:
     except ValidationError as exc:
         raise ConfigError(f"{path}: {exc}") from exc
     base = path.parent.resolve()
-    suites = [s.model_copy(update={"tasks": _resolve(base, s.tasks)}) for s in cfg.suites]
+    suites = []
+    for s in cfg.suites:
+        text = s.tasks.as_posix()
+        if text.startswith(BUNDLED_PREFIX):
+            tasks = _resolve_bundled(text, bundled_roots, path)
+        else:
+            tasks = _resolve(base, s.tasks)
+        suites.append(s.model_copy(update={"tasks": tasks}))
     return cfg.model_copy(update={"suites": suites, "output_dir": _resolve(base, cfg.output_dir)})
 
 

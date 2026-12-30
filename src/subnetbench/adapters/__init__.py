@@ -27,6 +27,7 @@ __all__ = [
 ]
 
 _BUILTIN = (
+    "open_endpoint",
     "opentensor_public",
     "sn19_blockmachine",
     "sn22_desearch",
@@ -67,4 +68,4 @@ def build_adapter(name: str, options: dict[str, Any], http: Http) -> Adapter:
         parsed = cls.Options.model_validate(options)
     except ValidationError as exc:
         raise ConfigError(f"invalid options for adapter {name!r}: {exc}") from exc
-    return cls(options=parsed, http=http)
+    return cls.specialise(parsed)(options=parsed, http=http)

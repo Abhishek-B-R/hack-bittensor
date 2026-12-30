@@ -7,8 +7,13 @@
 # when a target answered less than 95% of its calls or a benchmarked
 # endpoint is no longer published in the on-chain services registry.
 #
-# No wallet, key or TAO is needed. To benchmark your own targets, commit a
-# config next to this file and add `-c path/to/your.toml`.
+# No wallet, key or TAO is needed. To benchmark your own subnet instead of
+# the defaults, generate a config once and commit it, for example:
+#   subnetbench services 91 --toml > .github/subnetbench/sn91.toml
+# then change the run step to:
+#   subnetbench run -c .github/subnetbench/sn91.toml --min-availability 0.95 --fail-on-unpublished
+# and the artifact path to .github/subnetbench/reports/open-endpoints/
+# (output goes next to the config).
 
 name: subnet-monitor
 

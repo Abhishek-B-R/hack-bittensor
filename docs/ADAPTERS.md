@@ -24,6 +24,33 @@ same data is available from `btcli service show --netuid 19 --json`, which
 also shows the document's pricing and publisher hotkey (the btauth
 receiver).
 
+### Maybe you need no adapter
+
+If all you want is availability and latency of an open GET endpoint, skip
+the rest of this guide. The built-in `open_endpoint` adapter takes the
+subnet and URL from the config:
+
+```toml
+[[suite]]
+name = "my-subnet"
+tasks = "<bundled>/tasks/service_catalog.toml"
+targets = [
+  { adapter = "open_endpoint", options = { netuid = 91, url = "https://api.cascade.industries/api/v1/pricing" } },
+]
+```
+
+`subnetbench services 91 --toml` writes exactly this for every open GET
+operation the subnet publishes. Options: `netuid` and `url` (https, no
+`{template}` parameters, no user name or password) are required; `service`
+(report name, default the host) and `variant` (short tag, default from the
+path) are optional. Only GET is sent, redirects are not followed, and any
+well-formed JSON answer counts as conforming, because a generic target knows
+no schema. `<bundled>/` names the task sets shipped with the package, so
+the config works after `pipx install` without a clone.
+
+Write a real adapter when you need POST, a response shape check, prices or
+a chat suite.
+
 ## 2. Pick a base class
 
 | Base | Suite kind | You implement |

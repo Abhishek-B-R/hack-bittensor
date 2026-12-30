@@ -53,11 +53,20 @@ class Adapter(ABC):
     kinds: ClassVar[frozenset[SuiteKind]]
     #: Pydantic model for this adapter's ``options`` table.
     Options: ClassVar[type[BaseModel]] = NoOptions
+    #: True for an adapter that serves any subnet named in its options (its
+    #: class-level ``netuid`` is then ``None``; see :meth:`specialise`).
+    generic: ClassVar[bool] = False
 
     options: BaseModel
     http: Http
     #: Facts gathered while running (for example published prices), for reports.
     facts: dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def specialise(cls, options: BaseModel) -> type[Adapter]:
+        """The class to instantiate for these options. A generic adapter returns
+        a subclass whose ``netuid`` and ``service`` come from its options."""
+        return cls
 
     @property
     def variant(self) -> str | None:

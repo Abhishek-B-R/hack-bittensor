@@ -33,6 +33,7 @@ from .registry import (
     PublishedOperation,
     RegistryFailure,
     check_endpoints,
+    open_endpoint_config,
     read_registry,
     unreadable_netuids,
 )
@@ -65,6 +66,15 @@ def _resolve_config(path: Path) -> tuple[Path, bool]:
         if candidate.is_file():
             return candidate, True
     return path, False
+
+
+def _bundled_roots() -> list[Path]:
+    """Where ``<bundled>/...`` task paths are looked up: the files shipped in
+    the wheel, then the checkout of an editable install."""
+    roots = [BUNDLED_ROOT]
+    if (_SOURCE_ROOT / "pyproject.toml").is_file():
+        roots.append(_SOURCE_ROOT)
+    return roots
 
 
 def _plain(text: str) -> str:
@@ -295,7 +305,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     say = _say(args.quiet)
     gates = _gates(args)
     config_path, bundled = _resolve_config(args.config)
-    cfg = load_config(config_path)
+    cfg = load_config(config_path, _bundled_roots())
     if bundled:
         say(f"using the bundled {args.config.as_posix()} (none in this folder)")
     if args.repeats is not None:
@@ -490,6 +500,8 @@ def cmd_services(args: argparse.Namespace) -> int:
     say = _say(args.quiet or args.json)
     found, failures = asyncio.run(read_registry(netuids, network, progress=say))
     failures = _scrub_network(failures, network)
+    if args.toml:
+        return _services_toml(args, found, failures, network)
     if args.open:
         free = ("open", "optional")
         found = {n: [op for op in ops if op.auth in free] for n, ops in found.items()}
@@ -531,9 +543,40 @@ def cmd_services(args: argparse.Namespace) -> int:
     return 0 if found else 1
 
 
+def _services_toml(
+    args: argparse.Namespace,
+    found: dict[int, list[PublishedOperation]],
+    failures: list[RegistryFailure],
+    network: str,
+) -> int:
+    """Print a runnable config for the open GET operations (stdout), problems on stderr."""
+    shown = display_network(network)
+    command = "subnetbench services " + " ".join(str(n) for n in sorted(set(args.netuids)))
+    if network != "finney":
+        command += f" --network {shown}"
+    text = open_endpoint_config(
+        found, shown, network_scrubbed=shown != network, command=command + " --toml"
+    )
+    for f in failures:
+        where = f" ({f.document_url})" if f.document_url else ""
+        print(_plain(f"SN{f.netuid}: {f.error}{where}"), file=sys.stderr)
+    if text is None:
+        print(
+            "no open GET operation without path parameters in these subnets' "
+            "on-chain services: nothing to benchmark without a wallet",
+            file=sys.stderr,
+        )
+        return 1
+    print(text, end="")
+    return 0
+
+
 def cmd_adapters(_args: argparse.Namespace) -> int:
     for name, cls in sorted(registry().items()):
-        subnet = f"SN{cls.netuid}" if cls.netuid is not None else "baseline"
+        if cls.generic:
+            subnet = "any"
+        else:
+            subnet = f"SN{cls.netuid}" if cls.netuid is not None else "baseline"
         doc = (cls.__doc__ or "").strip().splitlines()[0] if cls.__doc__ else ""
         print(f"{name:20s} {subnet:9s} {','.join(sorted(cls.kinds)):14s} {doc}")
     return 0
@@ -637,7 +680,14 @@ def build_parser() -> argparse.ArgumentParser:
     sv.add_argument(
         "--open", action="store_true", help="only operations callable without a gamma-funded hotkey"
     )
-    sv.add_argument("--json", action="store_true", help="machine-readable output")
+    fmt = sv.add_mutually_exclusive_group()
+    fmt.add_argument("--json", action="store_true", help="machine-readable output")
+    fmt.add_argument(
+        "--toml",
+        action="store_true",
+        help="print a runnable config that benchmarks every open GET operation "
+        "(subnetbench services 91 --toml > my.toml; subnetbench run -c my.toml)",
+    )
     sv.add_argument("-q", "--quiet", action="store_true")
     sv.set_defaults(func=cmd_services)
 

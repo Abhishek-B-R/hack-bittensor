@@ -34,7 +34,7 @@ def _http(handler: Any) -> tuple[httpx.AsyncClient, Http]:
 def test_every_builtin_adapter_is_registered_once() -> None:
     names = set(registry())
     assert {"sn19_blockmachine", "sn64_chutes", "sn53_engy", "opentensor_public"} <= names
-    assert all(n.startswith(("sn", "opentensor")) for n in names)
+    assert all(n.startswith(("sn", "opentensor")) for n in names - {"open_endpoint"})
 
 
 def test_chat_without_credentials_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:

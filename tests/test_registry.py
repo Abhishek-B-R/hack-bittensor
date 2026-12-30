@@ -153,8 +153,11 @@ def test_check_endpoints_statuses() -> None:
 def test_every_subnet_adapter_declares_endpoints() -> None:
     """A subnet adapter with no endpoints would silently escape the registry check."""
     http = Http(httpx.AsyncClient(), HostPacer(0, enabled=False))
+    sample = {"open_endpoint": {"netuid": 99, "url": "https://x.io/v1/models"}}
     for name, cls in adapter_registry().items():
-        adapter = cls(options=cls.Options(), http=http)
+        options = cls.Options.model_validate(sample.get(name, {}))
+        adapter = cls.specialise(options)(options=options, http=http)
+        assert cls.generic or adapter.netuid == cls.netuid
         for kind in cls.kinds:
             endpoints = adapter.endpoints(kind)
             assert endpoints, f"{name} declares no endpoints for {kind}"

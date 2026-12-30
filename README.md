@@ -57,6 +57,26 @@ exits 3 and names it, which is what a subnet owner's daily CI job needs
 6. Skim [docs/ADAPTERS.md](docs/ADAPTERS.md): a new subnet is one small file,
    in this repository or in your own package.
 
+## Monitor your own subnet, no Python
+
+Any subnet that publishes an open GET operation on chain can be benchmarked
+and gated with config alone:
+
+```bash
+pipx install git+https://github.com/Abhishek-B-R/hack-bittensor
+subnetbench services 91 --toml > sn91.toml
+subnetbench run -c sn91.toml --min-availability 0.95 --fail-on-unpublished
+```
+
+The first command reads SN91's services from the chain and writes a config
+with one `open_endpoint` target per open GET operation (delete the ones you
+do not want). The run measures availability and latency, checks each URL is
+still published on chain, and exits 3 when a gate fails. On 2026-12-30 this
+took 26 s and exited 3: SN91's `listModels` answered HTTP 503 on all 6
+calls, while `getPricing` answered every call. Put the same two commands in
+the [daily workflow](docs/examples/monitor-workflow.yml) to get an email
+when it breaks.
+
 ## Pre-existing work
 
 None. This repository was created for the 2026 Bittensor Global Hackathon
@@ -131,6 +151,7 @@ Other commands:
 | `subnetbench run --record DIR` / `--replay DIR` | Save every HTTP exchange, or rerun the analysis from a recording (labelled "FIXTURE REPLAY") |
 | `subnetbench run --suite bittensor-rpc --repeats 4` | One suite, fewer rounds |
 | `subnetbench services 19 64 [--open] [--json]` | What subnets publish in the on-chain services registry, and which operations need no wallet |
+| `subnetbench services 91 --toml > sn91.toml` | A runnable config for every open GET operation those subnets publish (generic `open_endpoint` adapter) |
 | `subnetbench run --no-registry` | Skip the registry check at the end of a run |
 | `subnetbench run --min-availability 0.95 --fail-on-unpublished` | Same run, then exit 3 if a target answered under 95% or an endpoint is not published on chain |
 | `subnetbench check report.json --min-availability 0.95` | The same gates on a saved report |
@@ -287,7 +308,11 @@ costed. Submit to Track 3 only after running and committing that.
 
 ## Extending
 
-Each subnet is one adapter file in `src/subnetbench/adapters/`. A new
+A subnet's open GET endpoint needs no adapter at all: the generic
+`open_endpoint` adapter takes `netuid` and `url` from the config, and
+`subnetbench services N --toml` writes those targets from the chain. For
+anything more (POST, chat, shape checks, prices), each subnet is one
+adapter file in `src/subnetbench/adapters/`. A new
 JSON-RPC, catalog or OpenAI-compatible subnet takes about 30 lines; see
 [docs/ADAPTERS.md](docs/ADAPTERS.md). A subnet team can also ship its
 adapter as its own package through the `subnetbench.adapters` entry point
@@ -299,7 +324,7 @@ are errors).
 
 ```
 src/subnetbench/
-  adapters/      one file per subnet, plus shared bases
+  adapters/      one file per subnet, open_endpoint (any subnet), shared bases
   stats.py       Wilcoxon, McNemar, Wilson, bootstrap, Holm
   analysis.py    summaries, pairwise tests, ranking rule
   runner.py      scheduling and scoring
