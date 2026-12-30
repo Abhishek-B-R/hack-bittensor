@@ -158,3 +158,57 @@ judge. The ceiling after that is a funded chat run (weakness 6).
   and `/sample-2026-12-24/report` answer 200; `/sample-2026-12-30/report`
   answers 404 until the owner redeploys.
 * No credentials were used. The new sample needed none.
+
+---
+
+# Second pass, fresh judges (2026-12-30, later the same day)
+
+Rules re-read on the HackQuest page the same afternoon: Track 2 weights
+unchanged (10 / 25 / 25 / 10 / 15 / 15). Schedule unchanged: Checkpoint #3
+Dec 28 16:00 to Jan 15 15:59, submission ends Jan 19 2027 15:59, with "All
+schedules and deadlines are in UTC+8"; the rules text still says "Jan 19,
+2027, 11:59PM (UTC+8)". Track 2 community prizes: 5 x $100, "determined by
+community voting on the platform".
+
+## Method
+
+Three new judges, none of whom saw the scores above, scored `main` at commit
+`c394858` from a fresh clone (Python 3.13, `pip install -e '.[dev]'`, 250
+tests pass, ruff and mypy strict clean). Same scale: 0 to 10 per criterion,
+total = weighted sum x 10.
+
+* **D, owner of a subnet that is not built in.** Wants to watch their own
+  published endpoint daily, without writing Python.
+* **E, first-time user.** Measures time from the README to a useful
+  answer, with `pipx` and no clone.
+* **F, reliability reviewer.** Reads the gate and exit-code contract and
+  asks what a monitor would miss.
+
+## Before (commit `c394858`)
+
+| Criterion (weight) | D | E | F |
+| --- | --- | --- | --- |
+| Problem relevance (10%) | 7 | 7 | 7 |
+| Practical utility (25%) | 6 | 7 | 7 |
+| Technical execution (25%) | 8 | 8 | 8 |
+| Originality (10%) | 7 | 7 | 7 |
+| Developer experience (15%) | 6 | 7 | 7 |
+| Interoperability (15%) | 6 | 7 | 7 |
+| **Total / 100** | **66.5** | **72.5** | **72.5** |
+
+Average before: **70.5**. D scores lowest: the monitor story in the README
+only works for the eight subnets that already have an adapter.
+
+## Remaining weaknesses
+
+| # | Weakness (judge) | Criterion | Status |
+| --- | --- | --- | --- |
+| 1 | Benchmarking any subnet that is not built in needs a Python adapter, even for a plain open GET endpoint the subnet already publishes on chain. "Monitor your subnet daily" is really "monitor one of these eight" (D) | Interop, Utility | Open |
+| 2 | The example monitor workflow says "commit a config" for your own targets, but nothing produces one, and a `pipx` user has no `tasks/` folder for a config to point at (D, E) | DX | Open |
+| 3 | The gates cover availability and registry drift but not latency: a service that answers every call at 5 s passes every gate (F) | Utility | Open |
+| 4 | The monitor quick start is far down a 344-line README; a subnet owner reads two screens before finding it (E) | DX | Open |
+| 5 | CI badge still has no run on `main` (all) | Execution | Owner: enable Actions |
+| 6 | Not on PyPI, so the install line is `pipx install git+https://...` (E) | DX | Owner, optional: publishing is the owner's call |
+| 7 | Chat suite never run live; only SN19's real commodity measured (D, F) | Utility | Owner, optional: needs a paid key or gamma |
+| 8 | `/sample-2026-12-30/report` still 404 on the live site (E) | DX | Owner: redeploy |
+| 9 | One vantage point per run (F) | Utility | Not fixed: stated in Limitations |
