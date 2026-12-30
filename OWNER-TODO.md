@@ -3,7 +3,12 @@
 Nothing below has been done by these sessions. No account was created,
 nothing was submitted or posted, and no money or tokens were spent.
 
-## Next, in order (updated 2026-12-30)
+## Next, in order (updated 2026-12-30, second jury pass)
+
+Nothing new for you from the second pass: it added code, tests and docs
+only (see `internal/JURY-30DEC.md`). The list below is unchanged, and the
+demo script step 5 and the description in section 1 now mention
+`services --toml` and the latency gate.
 
 1. **Redeploy the site** (commands at the end of section 0) so
    `/sample-2026-12-30/report` goes live. On 2026-12-30 the home page and
@@ -191,8 +196,12 @@ showed that SN19's EU and US East gateways are not published on chain.
 On 2026-12-30 SN91's published endpoint answered HTTP 503 on every call;
 `subnetbench check --min-availability 0.95` exits 3 on it, so subnet teams
 can run the tool as a daily CI monitor (example workflow in the
-repository). It installs without a clone (`pipx install git+...`), and
-subnet teams can ship adapters as their own packages through entry points.
+repository), with gates on availability, median latency and on-chain
+publication. Any subnet that publishes an open GET operation can be
+monitored with no code: `subnetbench services N --toml` writes the config
+from the chain. It installs without a clone (`pipx install git+...`), and
+subnet teams can ship richer adapters as their own packages through entry
+points.
 
 **How it uses Bittensor**
 
@@ -268,9 +277,12 @@ Solo (fill in your HackQuest profile).
    * Metagraph: SN23 pays one miner, SN22 spreads incentive over 244.
    * Second report (laptop in India): same code, RPC medians 760 to 1001 ms,
      SN19 not faster. "Latency belongs to a vantage point."
-5. **2:00 Monitoring (10 s).** `subnetbench check
-   reports/sample-2026-12-30/report.json --min-availability 0.95`: exit 3,
-   "SN91 Ephemeris 0 of 12". "A subnet team runs this daily in CI."
+5. **2:00 Monitoring (20 s).** `subnetbench services 91 --toml > sn91.toml`,
+   then `subnetbench run -c sn91.toml --min-availability 0.95` (about 25 s):
+   exit 3 if SN91's model list is still down. Or, with nothing live,
+   `subnetbench check reports/sample-2026-12-30/report.json
+   --min-availability 0.95`: exit 3, "SN91 Ephemeris 0 of 12". "Any subnet,
+   no code, daily in CI."
 6. **2:10 Extensibility (30 s).** Show `btcli service show --netuid 19`,
    then `src/subnetbench/adapters/sn19_blockmachine.py` and
    `docs/ADAPTERS.md`: one file per subnet, or its own package.

@@ -203,12 +203,90 @@ only works for the eight subnets that already have an adapter.
 
 | # | Weakness (judge) | Criterion | Status |
 | --- | --- | --- | --- |
-| 1 | Benchmarking any subnet that is not built in needs a Python adapter, even for a plain open GET endpoint the subnet already publishes on chain. "Monitor your subnet daily" is really "monitor one of these eight" (D) | Interop, Utility | Open |
-| 2 | The example monitor workflow says "commit a config" for your own targets, but nothing produces one, and a `pipx` user has no `tasks/` folder for a config to point at (D, E) | DX | Open |
-| 3 | The gates cover availability and registry drift but not latency: a service that answers every call at 5 s passes every gate (F) | Utility | Open |
-| 4 | The monitor quick start is far down a 344-line README; a subnet owner reads two screens before finding it (E) | DX | Open |
+| 1 | Benchmarking any subnet that is not built in needs a Python adapter, even for a plain open GET endpoint the subnet already publishes on chain. "Monitor your subnet daily" is really "monitor one of these eight" (D) | Interop, Utility | **Fixed** (`ec41f61`) |
+| 2 | The example monitor workflow says "commit a config" for your own targets, but nothing produces one, and a `pipx` user has no `tasks/` folder for a config to point at (D, E) | DX | **Fixed** (`ec41f61`) |
+| 3 | The gates cover availability and registry drift but not latency: a service that answers every call at 5 s passes every gate (F) | Utility | **Fixed** (`b2becfc`) |
+| 4 | The monitor quick start is far down a 344-line README; a subnet owner reads two screens before finding it (E) | DX | **Fixed** (`ec41f61`) |
 | 5 | CI badge still has no run on `main` (all) | Execution | Owner: enable Actions |
 | 6 | Not on PyPI, so the install line is `pipx install git+https://...` (E) | DX | Owner, optional: publishing is the owner's call |
 | 7 | Chat suite never run live; only SN19's real commodity measured (D, F) | Utility | Owner, optional: needs a paid key or gamma |
 | 8 | `/sample-2026-12-30/report` still 404 on the live site (E) | DX | Owner: redeploy |
 | 9 | One vantage point per run (F) | Utility | Not fixed: stated in Limitations |
+
+## Fixes
+
+### 1 and 2. Any subnet's open endpoint, from config, with a generated config
+
+* New built-in adapter `open_endpoint`
+  (`src/subnetbench/adapters/open_endpoint.py`): `netuid` and `url` come
+  from the config, `service` and `variant` are optional. GET only (a
+  generic target must never change state), https only, no user name or
+  password in the URL, no `{template}` parameters, redirects not followed.
+  Any well-formed JSON answer conforms, because a generic target knows no
+  schema. Target ids include the netuid (`open-endpoint.sn91.api-v1-models`),
+  so two subnets publishing the same path do not collide.
+* `Adapter.specialise(options)` lets a generic adapter take `netuid` and
+  `service` per instance without changing the registered class;
+  `subnetbench adapters` lists it as `any`.
+* `subnetbench services N [N ...] --toml` prints a runnable config with one
+  target per `open` GET operation without path parameters, deduplicated,
+  each with its operation id and summary as a comment. Problems go to
+  stderr; with nothing open it exits 1 and prints no config. A network URL
+  with credentials is written without them, with a comment saying so.
+  `--toml` and `--json` are mutually exclusive.
+* Task paths may start with `<bundled>/` (the form reports already used):
+  they resolve against the task sets shipped in the wheel, then an editable
+  checkout. `..` and missing files are config errors. So a generated config
+  runs after `pipx install` with no clone.
+* README: a "Monitor your own subnet, no Python" section on the first
+  screen after the two-minute tour. ADAPTERS.md: "Maybe you need no
+  adapter". The example workflow says how to commit a generated config.
+
+Verified live on 2026-12-30: `subnetbench services 91 --toml` read SN91's
+8 published operations (5 open) and wrote 3 targets; the run took 26 s and
+exited 3 because `listModels` still answered HTTP 503 (`{"error":"Failed to
+fetch models"}`) on 6 of 6 calls, while `getPricing` answered every call
+(median 57 ms). The third target, `getGammaBalance`, answered HTTP 400
+("hotkey must be an ss58 address") because it needs a query parameter; the
+generated config now says to add the parameter or delete such a target.
+All three URLs were confirmed as published `open` owner operations. Also
+run from a fresh virtualenv with the built wheel installed, from an empty
+folder: the `<bundled>` task path resolved and the gate exited 3.
+
+### 3. A latency gate
+
+`--max-median-latency-ms MS` on `run` and `check`: fails when a target's
+median latency is above `MS`, names the target and the value. Targets that
+never answered have no latency and are left to the availability gate; a
+report with no latency data at all fails the gate with a message. The flag
+rejects 0, negatives, NaN, infinity and values above 600,000. Tests pin it
+on the committed India sample (950 ms fails exactly SN19 dynamic at 975 ms
+and US East at 1001 ms) and on the 2026-12-30 sample (SN91 has no latency).
+
+## After (commit `b2becfc` plus docs)
+
+| Criterion (weight) | D | E | F |
+| --- | --- | --- | --- |
+| Problem relevance (10%) | 7 | 7 | 7 |
+| Practical utility (25%) | 8 | 7 | 8 |
+| Technical execution (25%) | 8 | 8 | 8 |
+| Originality (10%) | 7 | 7 | 7 |
+| Developer experience (15%) | 7 | 8 | 7 |
+| Interoperability (15%) | 8 | 8 | 7 |
+| **Total / 100** | **76.5** | **75.5** | **75** |
+
+Average after: **75.7** (from 70.5).
+
+What moved: D can now monitor a subnet with no adapter, generated from the
+chain (utility, interop, DX); E gets a three-command quick start on the
+first screen that works after `pipx install` (DX, interop); F gets a
+latency gate (utility). Technical execution stays at 8 for all three
+because the CI badge still shows no run (weakness 5, owner). After that,
+the remaining ceiling is a funded chat run (weakness 7).
+
+## Checks
+
+* `pytest`: 287 passed (was 250). `ruff check`, `ruff format --check` and
+  `mypy` strict clean, Python 3.13, bittensor SDK 11.3.18.
+* No em or en dashes in any changed or new file.
+* No credentials used; nothing deployed, published or submitted.

@@ -20,8 +20,10 @@ subnet's metagraph (miner and validator counts, emissions, incentive
 concentration), so service quality and subnet economics sit in one report.
 
 It discovers what is callable from the chain's own services registry, uses
-the official SDK, and adds a subnet with one small adapter file, in this
-repository or in the subnet team's own package (entry points). It installs
+the official SDK, and benchmarks any subnet's open GET endpoint with no
+code at all: `subnetbench services 91 --toml` writes the config from the
+chain. Anything richer is one small adapter file, in this repository or in
+the subnet team's own package (entry points). It installs
 without a clone: `pipx install git+https://github.com/Abhishek-B-R/hack-bittensor`.
 
 ## Who uses it
@@ -29,8 +31,9 @@ without a clone: `pipx install git+https://github.com/Abhishek-B-R/hack-bittenso
 * App builders choosing between inference subnets (SN64, SN53, SN28, SN23
   already supported) on cost per correct answer and tail latency.
 * Subnet owners tracking their public service against competitors and the
-  Opentensor baseline, in CI: `--min-availability` and
-  `--fail-on-unpublished` turn a run into an exit code, and a daily
+  Opentensor baseline, in CI: `--min-availability`,
+  `--max-median-latency-ms` and `--fail-on-unpublished` turn a run into an
+  exit code, and a daily
   workflow example is in `docs/examples/`. On 2026-12-30 that gate caught
   SN91's published endpoint answering HTTP 503 on every call.
 * Validators and analysts who need reproducible evidence, not screenshots.
